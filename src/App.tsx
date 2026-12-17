@@ -18,11 +18,10 @@ import {
   ConvertSourceRef,
   resolveContextTarget,
 } from './converter';
-import {
+import type {
   ConversionController,
   ConversionProgressState,
   ConversionSourceItem,
-  startConversionBatch,
 } from './ffmpegRunner';
 import {
   detectMpvBackend,
@@ -101,7 +100,12 @@ export function App() {
   const [history, setHistory] = useState<HistoryEntry[]>(initialPrefs.history);
   const [selectedHistoryIds, setSelectedHistoryIds] = useState<Set<string>>(() => new Set());
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const drawerOpenRef = useRef(false);
+  drawerOpenRef.current = drawerOpen;
   const drawerLeaveTimerRef = useRef<number | null>(null);
+
+  const playbackClockRef = useRef({ currentTime: 0, duration: 0 });
+  playbackClockRef.current = { currentTime, duration };
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const contextMenuOpenRef = useRef(false);
@@ -137,20 +141,27 @@ export function App() {
   const latestStateRef = useRef({ volume, muted, compressorEnabled, history });
   latestStateRef.current = { volume, muted, compressorEnabled, history };
   const isInitialPersistRef = useRef(true);
+  const dirtyPersistRef = useRef(false);
 
   useEffect(() => {
     if (isInitialPersistRef.current) {
       isInitialPersistRef.current = false;
       return;
     }
+    dirtyPersistRef.current = true;
     const timer = window.setTimeout(() => {
       savePersistedState(latestStateRef.current);
+      dirtyPersistRef.current = false;
     }, PERSIST_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [volume, muted, compressorEnabled, history]);
 
   useEffect(() => {
-    const flush = () => savePersistedState(latestStateRef.current);
+    const flush = () => {
+      if (!dirtyPersistRef.current) return;
+      savePersistedState(latestStateRef.current);
+      dirtyPersistRef.current = false;
+    };
     window.addEventListener('pagehide', flush);
     return () => {
       window.removeEventListener('pagehide', flush);
@@ -158,19 +169,25 @@ export function App() {
     };
   }, []);
 
-  // Unlock/resume Web Audio synchronously on any user gesture so AudioContext never stays suspended
+  // Unlock/resume Web Audio synchronously on any user gesture, then unregister once running
   useEffect(() => {
+    const cleanup = () => {
+      window.removeEventListener('pointerdown', unlock, { capture: true });
+      window.removeEventListener('keydown', unlock, { capture: true });
+    };
     const unlock = () => {
-      if (!isMpvModeRef.current) {
-        audioGraphRef.current?.unlock();
+      if (isMpvModeRef.current) {
+        cleanup();
+        return;
+      }
+      audioGraphRef.current?.unlock();
+      if (audioGraphRef.current?.getState() === 'running') {
+        cleanup();
       }
     };
     window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
     window.addEventListener('keydown', unlock, { capture: true, passive: true });
-    return () => {
-      window.removeEventListener('pointerdown', unlock, { capture: true });
-      window.removeEventListener('keydown', unlock, { capture: true });
-    };
+    return cleanup;
   }, []);
 
   // Revoke object URLs on unmount
@@ -640,15 +657,26 @@ export function App() {
     setSelectedHistoryIds(new Set());
   }, []);
 
-  const removeHistoryItem = useCallback((id: string) => {
-    setHistory((prev) => prev.filter((item) => item.id !== id));
-    setSelectedHistoryIds((prev) => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  }, []);
+  const removeHistoryItem = useCallback(
+    (id: string) => {
+      setHistory((prev) => prev.filter((item) => item.id !== id));
+      setSelectedHistoryIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      const cached = sessionFilesRef.current.get(id);
+      const stillInPlaylist = playlist.some((item) => item.id === id);
+      if (cached && !stillInPlaylist) {
+        if (cached.url.startsWith('blob:')) {
+          URL.revokeObjectURL(cached.url);
+        }
+        sessionFilesRef.current.delete(id);
+      }
+    },
+    [playlist],
+  );
 
   const openContextMenuAt = useCallback(
     (x: number, y: number, zone: ContextZone, clickedHistoryId?: string) => {
@@ -712,14 +740,20 @@ export function App() {
         };
       });
 
-      conversionCtrlRef.current = startConversionBatch(sources, format, (nextState) => {
-        setConversionState(nextState);
-        if (nextState.status === 'done') {
-          showOsd(nextState.message || 'Conversión completada');
-        } else if (nextState.status === 'error') {
-          showOsd('Error en la conversión');
-        }
-      });
+      void import('./ffmpegRunner')
+        .then(({ startConversionBatch }) => {
+          conversionCtrlRef.current = startConversionBatch(sources, format, (nextState) => {
+            setConversionState(nextState);
+            if (nextState.status === 'done') {
+              showOsd(nextState.message || 'Conversión completada');
+            } else if (nextState.status === 'error') {
+              showOsd('Error en la conversión');
+            }
+          });
+        })
+        .catch(() => {
+          showOsd('No se pudo cargar el motor de conversión');
+        });
     },
     [conversionState, currentItem, showOsd],
   );
@@ -781,8 +815,9 @@ export function App() {
         }
         case 'SeekRelative': {
           if (!hasSource) return;
+          const { currentTime: nowTime, duration: nowDuration } = playbackClockRef.current;
           if (isMpvMode) {
-            const target = Math.max(0, Math.min(duration || Infinity, currentTime + action.delta));
+            const target = Math.max(0, Math.min(nowDuration || Infinity, nowTime + action.delta));
             void mpvApi.seek(action.delta, true);
             setCurrentTime(target);
             const sign = action.delta >= 0 ? '+' : '';
@@ -790,7 +825,7 @@ export function App() {
             break;
           }
           if (!el) return;
-          const dur = Number.isFinite(el.duration) ? el.duration : duration;
+          const dur = Number.isFinite(el.duration) ? el.duration : nowDuration;
           const target = Math.max(0, Math.min(dur || Infinity, el.currentTime + action.delta));
           el.currentTime = target;
           setCurrentTime(target);
@@ -800,9 +835,10 @@ export function App() {
         }
         case 'SeekPercent': {
           if (!hasSource) return;
+          const { duration: nowDuration } = playbackClockRef.current;
           if (isMpvMode) {
-            if (duration > 0) {
-              const target = duration * (action.percent / 100);
+            if (nowDuration > 0) {
+              const target = nowDuration * (action.percent / 100);
               void mpvApi.seek(target, false);
               setCurrentTime(target);
               showOsd(`${action.percent}%  (${formatDuration(target)})`);
@@ -810,7 +846,7 @@ export function App() {
             break;
           }
           if (!el) return;
-          const dur = Number.isFinite(el.duration) ? el.duration : duration;
+          const dur = Number.isFinite(el.duration) ? el.duration : nowDuration;
           if (dur > 0) {
             const target = dur * (action.percent / 100);
             el.currentTime = target;
@@ -884,6 +920,8 @@ export function App() {
             });
           } else if (document.fullscreenElement) {
             void document.exitFullscreen();
+          } else if (drawerOpenRef.current) {
+            setDrawerOpen(false);
           }
           break;
         }
@@ -935,8 +973,6 @@ export function App() {
     [
       bumpControlsActivity,
       currentIndex,
-      currentTime,
-      duration,
       fullscreen,
       hasSource,
       hasVideo,
@@ -974,9 +1010,10 @@ export function App() {
 
   const handleSeekRatio = useCallback(
     (ratio: number) => {
+      const nowDuration = playbackClockRef.current.duration;
       if (isMpvMode) {
-        if (duration > 0) {
-          const t = duration * ratio;
+        if (nowDuration > 0) {
+          const t = nowDuration * ratio;
           void mpvApi.seek(t, false);
           setCurrentTime(t);
         }
@@ -984,14 +1021,14 @@ export function App() {
       }
       const el = videoRef.current;
       if (!el) return;
-      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : nowDuration;
       if (dur > 0) {
         const t = dur * ratio;
         el.currentTime = t;
         setCurrentTime(t);
       }
     },
-    [duration, isMpvMode],
+    [isMpvMode],
   );
 
   const volumeAtClientX = useCallback(
@@ -1006,13 +1043,10 @@ export function App() {
     [muted, showOsd],
   );
 
-  // Left-edge drawer hover tracking
+  // Left-edge drawer hover tracking (avoid layout reads per mousemove on full-bleed stage)
   const handleStageMouseMove = (e: TargetedMouseEvent<HTMLDivElement>) => {
     bumpControlsActivity();
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const x = e.clientX - rect.left;
-    if (x <= LEFT_TRIGGER_PX && x >= 0) {
+    if (e.clientX <= LEFT_TRIGGER_PX && e.clientX >= 0) {
       if (drawerLeaveTimerRef.current !== null) {
         window.clearTimeout(drawerLeaveTimerRef.current);
         drawerLeaveTimerRef.current = null;
@@ -1195,7 +1229,7 @@ export function App() {
       {/* Now-Playing Top Bar (video only; audio uses center stage title) */}
       {hasSource && hasVideo && currentItem && (
         <header
-          className={`pointer-events-none fixed top-0 inset-x-0 z-20 px-5 py-4 flex items-center justify-between gap-4 transition-opacity duration-200 bg-gradient-to-b from-black/75 to-transparent ${
+          className={`pointer-events-none fixed top-0 inset-x-0 z-20 px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-4 flex items-center justify-between gap-4 transition-opacity duration-200 bg-gradient-to-b from-black/75 to-transparent ${
             showControls ? 'opacity-100' : 'opacity-0'
           }`}
         >

@@ -17,7 +17,7 @@ const MPV_0DB_FILTER: &str =
 const MPV_FALLBACK_FILTER: &str =
     "lavfi=[dynaudnorm=f=120:g=11:p=0.99:m=100.0:r=0.40:n=1:c=1:b=1,alimiter=level_in=1.6:limit=0.99:attack=5:release=60:level=disabled]";
 
-pub const VELOX_IDLE_BG: Color = Color(11, 15, 23, 255);
+pub const VELOX_IDLE_BG: Color = Color(8, 9, 13, 255);
 pub const VELOX_TRANSPARENT_BG: Color = Color(0, 0, 0, 0);
 
 #[derive(Debug, Clone, Serialize)]
@@ -579,6 +579,7 @@ pub fn mpv_init(
             }
 
             let mut is_playing = false;
+            let mut state_to_emit: Option<MpvPlaybackState> = None;
             if let Ok(mpv) = poller_mpv.lock() {
                 let current_time = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
                 let duration = mpv.get_property::<f64>("duration").unwrap_or(0.0);
@@ -600,16 +601,16 @@ pub fn mpv_init(
                     last_time = current_time;
                     last_duration = duration;
                     last_playing = Some(is_playing);
-                    let _ = app.emit(
-                        "mpv://state",
-                        MpvPlaybackState {
-                            current_time,
-                            duration,
-                            is_playing,
-                            eof_reached: eof_edge,
-                        },
-                    );
+                    state_to_emit = Some(MpvPlaybackState {
+                        current_time,
+                        duration,
+                        is_playing,
+                        eof_reached: eof_edge,
+                    });
                 }
+            }
+            if let Some(state) = state_to_emit {
+                let _ = app.emit("mpv://state", state);
             }
             let sleep_ms = if is_playing { 80 } else { 220 };
             std::thread::sleep(Duration::from_millis(sleep_ms));

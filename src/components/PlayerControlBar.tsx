@@ -179,7 +179,7 @@ export function PlayerControlBar({
               }
             }}
             onPointerLeave={() => onDragVolumeChange(false)}
-            className="w-20 h-8.5 mx-1.5 items-center cursor-pointer hidden sm:flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 group"
+            className="w-20 h-8.5 mx-1.5 items-center touch-none cursor-pointer hidden sm:flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 group"
           >
             <div className="relative w-full h-1 rounded-full bg-white/18">
               <div
@@ -253,8 +253,8 @@ export function PlayerControlBar({
       onMouseMove={onActivity}
       className={`fixed bottom-0 inset-x-0 z-30 transition-opacity duration-200 ${
         hasVideo
-          ? 'bg-gradient-to-t from-black/88 via-black/48 to-transparent pt-12 pb-4 px-4 sm:px-6'
-          : 'px-3.5 sm:px-5 pb-4'
+          ? 'bg-gradient-to-t from-black/88 via-black/48 to-transparent pt-12 pb-[max(1rem,env(safe-area-inset-bottom))] px-4 sm:px-6'
+          : 'px-3.5 sm:px-5 pb-[max(1rem,env(safe-area-inset-bottom))]'
       } ${showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
     >
       {dockContent}

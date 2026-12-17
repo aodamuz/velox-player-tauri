@@ -18,6 +18,20 @@ export default defineConfig({
     cssMinify: true,
     rolldownOptions: {
       output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'preact-vendor',
+              test: /node_modules[\\/]preact/,
+              priority: 3,
+            },
+            {
+              name: 'tauri-vendor',
+              test: /node_modules[\\/]@tauri-apps/,
+              priority: 2,
+            },
+          ],
+        },
         minify: {
           compress: {
             dropConsole: true,

@@ -18,10 +18,17 @@ export function SeekBar({
   onSeekRatio,
 }: SeekBarProps) {
   const barRef = useRef<HTMLDivElement | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
 
+  const measureBar = (): DOMRect | null => {
+    const rect = barRef.current?.getBoundingClientRect() ?? null;
+    rectRef.current = rect;
+    return rect;
+  };
+
   const computeRatio = (clientX: number): number => {
-    const rect = barRef.current?.getBoundingClientRect();
+    const rect = rectRef.current ?? measureBar();
     if (!rect) return 0;
     return Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
   };
@@ -40,6 +47,7 @@ export function SeekBar({
   };
 
   const handlePointerDown = (e: TargetedPointerEvent<HTMLDivElement>) => {
+    measureBar();
     e.currentTarget.setPointerCapture(e.pointerId);
     onDragChange(true);
     onSeekRatio(computeRatio(e.clientX));
@@ -57,6 +65,7 @@ export function SeekBar({
       onDragChange(false);
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    rectRef.current = null;
   };
 
   const handleKeyDown = (e: TargetedKeyboardEvent<HTMLDivElement>) => {
@@ -93,15 +102,17 @@ export function SeekBar({
       aria-valuemax={Math.max(0, Math.round(duration))}
       aria-valuenow={Math.max(0, Math.round(currentTime))}
       aria-valuetext={`${formatDuration(currentTime)} de ${formatDuration(duration)}`}
+      onPointerEnter={measureBar}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onKeyDown={handleKeyDown}
       onPointerLeave={() => {
+        rectRef.current = null;
         updateTooltip(null);
         onDragChange(false);
       }}
-      className="relative h-5 flex items-center cursor-pointer group rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+      className="relative h-5 flex items-center touch-none cursor-pointer group rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
     >
       <div
         ref={tooltipRef}

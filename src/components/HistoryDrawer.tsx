@@ -1,6 +1,5 @@
 import type { TargetedMouseEvent } from 'preact';
-import { useRef } from 'preact/hooks';
-import veloxIcon from '../assets/logo.webp';
+import { useEffect, useRef } from 'preact/hooks';
 import type { HistoryEntry } from '../storage';
 import { CheckIcon, CloseIcon, FilmIcon, MoreVerticalIcon, MusicNoteIcon } from './Icons';
 
@@ -35,9 +34,18 @@ export function HistoryDrawer({
   onMouseEnter,
   onMouseLeave,
 }: HistoryDrawerProps) {
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const anchorIdRef = useRef<string | null>(null);
   const selectedCount = history.filter((h) => selectedIds.has(h.id)).length;
   const allSelected = history.length > 0 && selectedCount === history.length;
+
+  useEffect(() => {
+    const drawerEl = drawerRef.current;
+    if (drawerEl && !drawerEl.contains(document.activeElement)) {
+      closeBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, []);
 
   const handleRowClick = (e: TargetedMouseEvent<HTMLButtonElement>, entry: HistoryEntry, idx: number) => {
     if (e.shiftKey && anchorIdRef.current) {
@@ -63,6 +71,7 @@ export function HistoryDrawer({
 
   return (
     <aside
+      ref={drawerRef}
       data-velox-drawer="true"
       aria-label="Historial reciente"
       onMouseEnter={onMouseEnter}
@@ -72,15 +81,16 @@ export function HistoryDrawer({
         e.stopPropagation();
         onContextMenuDrawer(e);
       }}
-      className="fixed left-3.5 top-3.5 bottom-24 w-84 max-w-drawer-max rounded-2xl bg-drawer/98 border border-border-strong shadow-2xl flex flex-col z-30"
+      className="fixed left-3.5 top-[max(0.875rem,env(safe-area-inset-top))] bottom-[max(6rem,calc(env(safe-area-inset-bottom)+5.25rem))] w-84 max-w-drawer-max rounded-2xl bg-drawer/98 border border-border-strong shadow-2xl flex flex-col z-30"
     >
       <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-border-subtle">
         <div className="flex items-center gap-2.5 min-w-0">
           <img
-            src={veloxIcon}
+            src="/icon.webp"
             alt=""
             width={20}
             height={20}
+            decoding="async"
             aria-hidden="true"
             draggable={false}
             className="size-5 object-contain shrink-0"
@@ -113,6 +123,7 @@ export function HistoryDrawer({
             </button>
           )}
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="Cerrar historial"
@@ -152,7 +163,7 @@ export function HistoryDrawer({
                   anchorIdRef.current = entry.id;
                   onContextMenuItem(e, entry);
                 }}
-                className={`group relative overflow-hidden flex items-center gap-2 rounded-xl px-2.5 py-2 border transition-colors ${
+                className={`group relative overflow-hidden flex items-center gap-2 rounded-xl px-2.5 py-2 border transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_56px] ${
                   isSelected
                     ? 'bg-sky-400/16 border-sky-400/65 text-white shadow-[0_0_0_1px_rgba(56,189,248,0.2)]'
                     : isCurrent

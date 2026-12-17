@@ -35,6 +35,9 @@ export function EmptyStage({
       <img
         src={veloxLogo}
         alt="Velox Player"
+        width={192}
+        height={192}
+        {...({ fetchpriority: 'high' } as Record<string, string>)}
         draggable={false}
         className="relative w-40 sm:w-48 h-auto object-contain select-none"
       />

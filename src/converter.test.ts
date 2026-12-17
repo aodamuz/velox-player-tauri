@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildFfmpegArgs,
+  buildFfmpegCodecArgs,
   buildOutputFilename,
   clampContextMenuPosition,
   getAvailableFormatsForItems,
@@ -139,7 +140,24 @@ test('buildFfmpegArgs strips video when extracting audio from video', () => {
 
   const mp4Args = buildFfmpegArgs('input.mkv', 'output.mp4', 'mp4', false);
   assert.equal(mp4Args.includes('libx264'), true);
+  assert.equal(mp4Args.includes('ultrafast'), true);
   assert.equal(mp4Args.includes('+faststart'), true);
+});
+
+test('buildFfmpegCodecArgs uses veryfast preset for native desktop and realtime opus for webm', () => {
+  const nativeMp4 = buildFfmpegCodecArgs('mp4', false, true);
+  assert.equal(nativeMp4.includes('veryfast'), true);
+  assert.equal(nativeMp4.includes('ultrafast'), false);
+
+  const nativeMkv = buildFfmpegArgs('in.mp4', 'out.mkv', 'mkv', false, true);
+  assert.equal(nativeMkv.includes('veryfast'), true);
+
+  const webmArgs = buildFfmpegCodecArgs('webm', false);
+  assert.equal(webmArgs.includes('-deadline'), true);
+  assert.equal(webmArgs.includes('realtime'), true);
+  assert.equal(webmArgs.includes('-cpu-used'), true);
+  assert.equal(webmArgs.includes('4'), true);
+  assert.equal(webmArgs.includes('libopus'), true);
 });
 
 test('clampContextMenuPosition keeps menu inside viewport and flips submenu near right edge', () => {

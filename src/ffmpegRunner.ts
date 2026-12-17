@@ -1,7 +1,4 @@
-import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { fetchFile } from '@ffmpeg/util';
-import coreURL from '@ffmpeg/core?url';
-import wasmURL from '@ffmpeg/core/wasm?url';
+import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -71,6 +68,7 @@ interface NativeFfmpegBatchResult {
 
 let wasmFfmpeg: FFmpeg | null = null;
 let wasmLoadPromise: Promise<FFmpeg> | null = null;
+let nativeFfmpegChecked = false;
 
 async function ensureWasmFfmpeg(): Promise<FFmpeg> {
   if (wasmFfmpeg && wasmFfmpeg.loaded) {
@@ -80,9 +78,14 @@ async function ensureWasmFfmpeg(): Promise<FFmpeg> {
     return wasmLoadPromise;
   }
   wasmLoadPromise = (async () => {
-    const instance = new FFmpeg();
-    const absCore = new URL(coreURL, window.location.href).href;
-    const absWasm = new URL(wasmURL, window.location.href).href;
+    const [{ FFmpeg: FFmpegCtor }, coreMod, wasmMod] = await Promise.all([
+      import('@ffmpeg/ffmpeg'),
+      import('@ffmpeg/core?url'),
+      import('@ffmpeg/core/wasm?url'),
+    ]);
+    const instance = new FFmpegCtor();
+    const absCore = new URL(coreMod.default, window.location.href).href;
+    const absWasm = new URL(wasmMod.default, window.location.href).href;
     await instance.load({
       coreURL: absCore,
       wasmURL: absWasm,
@@ -162,17 +165,22 @@ export function startConversionBatch(
             fileName: item.title,
             outputFilename: buildOutputFilename(item.title, targetFormat),
             targetFormat,
-            codecArgs: buildFfmpegCodecArgs(targetFormat, item.isAudio),
+            codecArgs: buildFfmpegCodecArgs(targetFormat, item.isAudio, true),
           });
         }
       }
 
       if (nativeJobs.length > 0) {
-        let nativeAvailable = false;
-        try {
-          nativeAvailable = await invoke<boolean>('ffmpeg_is_available');
-        } catch {
-          nativeAvailable = false;
+        let nativeAvailable = nativeFfmpegChecked;
+        if (!nativeAvailable) {
+          try {
+            nativeAvailable = await invoke<boolean>('ffmpeg_is_available');
+            if (nativeAvailable) {
+              nativeFfmpegChecked = true;
+            }
+          } catch {
+            nativeAvailable = false;
+          }
         }
 
         if (nativeAvailable) {
@@ -366,7 +374,9 @@ export function startConversionBatch(
       }
 
       const ext = getExtension(item.title) || 'bin';
-      const inMemName = `velox_in_${i}.${ext}`;
+      const mountDir = `/velox_work_${i}`;
+      let inMemName = `velox_in_${i}.${ext}`;
+      let usedWorkerFs = false;
       const outFilename = buildOutputFilename(item.title, targetFormat);
       const outMemName = `velox_out_${i}.${fmt.extension}`;
 
@@ -398,9 +408,25 @@ export function startConversionBatch(
 
       ffmpeg.on('progress', handleProgress);
       try {
-        const data = await fetchFile(sourceInput);
-        if (cancelled) break;
-        await ffmpeg.writeFile(inMemName, data);
+        if (item.file) {
+          try {
+            const { FFFSType } = await import('@ffmpeg/ffmpeg');
+            await ffmpeg.createDir(mountDir);
+            await ffmpeg.mount(FFFSType.WORKERFS, { files: [item.file] }, mountDir);
+            inMemName = `${mountDir}/${item.file.name}`;
+            usedWorkerFs = true;
+          } catch {
+            await ffmpeg.deleteDir(mountDir).catch(() => {});
+            inMemName = `velox_in_${i}.${ext}`;
+            usedWorkerFs = false;
+          }
+        }
+        if (!usedWorkerFs) {
+          const { fetchFile } = await import('@ffmpeg/util');
+          const data = await fetchFile(sourceInput);
+          if (cancelled) break;
+          await ffmpeg.writeFile(inMemName, data);
+        }
         const args = buildFfmpegArgs(inMemName, outMemName, targetFormat, item.isAudio);
         const exitCode = await ffmpeg.exec(args);
         if (cancelled) break;
@@ -434,7 +460,12 @@ export function startConversionBatch(
       } finally {
         ffmpeg.off('progress', handleProgress);
         if (ffmpeg.loaded) {
-          await ffmpeg.deleteFile(inMemName).catch(() => {});
+          if (usedWorkerFs) {
+            await ffmpeg.unmount(mountDir).catch(() => {});
+            await ffmpeg.deleteDir(mountDir).catch(() => {});
+          } else {
+            await ffmpeg.deleteFile(inMemName).catch(() => {});
+          }
           await ffmpeg.deleteFile(outMemName).catch(() => {});
         }
       }

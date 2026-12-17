@@ -108,7 +108,7 @@ export function ContextMenuActions({
       {target.mode !== 'history-item' && (
         <ContextMenuItem
           icon={<FolderOpenIcon className="size-4" />}
-          label="Abrir archivo..."
+          label="Abrir archivo…"
           divided
           onSelect={() => onRunAndClose(onOpenFile)}
         />

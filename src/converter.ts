@@ -190,8 +190,10 @@ export function buildOutputFilename(inputName: string, targetFormat: ConversionF
 export function buildFfmpegCodecArgs(
   targetFormat: ConversionFormatId,
   inputIsAudioOnly: boolean,
+  native = false,
 ): string[] {
   const fmt = getFormatOption(targetFormat);
+  const x264Preset = native ? 'veryfast' : 'ultrafast';
 
   if (fmt.kind === 'audio') {
     const base: string[] = [];
@@ -222,7 +224,7 @@ export function buildFfmpegCodecArgs(
         '-c:v',
         'libx264',
         '-preset',
-        'ultrafast',
+        x264Preset,
         '-crf',
         '23',
         '-pix_fmt',
@@ -239,7 +241,7 @@ export function buildFfmpegCodecArgs(
         '-c:v',
         'libx264',
         '-preset',
-        'ultrafast',
+        x264Preset,
         '-crf',
         '23',
         '-c:a',
@@ -255,8 +257,14 @@ export function buildFfmpegCodecArgs(
         '30',
         '-b:v',
         '1M',
+        '-deadline',
+        'realtime',
+        '-cpu-used',
+        '4',
         '-c:a',
-        'libvorbis',
+        'libopus',
+        '-b:a',
+        '128k',
       ];
     case 'mov':
       return [
@@ -265,7 +273,7 @@ export function buildFfmpegCodecArgs(
         '-c:v',
         'libx264',
         '-preset',
-        'ultrafast',
+        x264Preset,
         '-crf',
         '23',
         '-pix_fmt',
@@ -296,8 +304,14 @@ export function buildFfmpegArgs(
   outputPath: string,
   targetFormat: ConversionFormatId,
   inputIsAudioOnly: boolean,
+  native = false,
 ): string[] {
-  return ['-i', inputPath, ...buildFfmpegCodecArgs(targetFormat, inputIsAudioOnly), outputPath];
+  return [
+    '-i',
+    inputPath,
+    ...buildFfmpegCodecArgs(targetFormat, inputIsAudioOnly, native),
+    outputPath,
+  ];
 }
 
 export interface ContextMenuPosition {
