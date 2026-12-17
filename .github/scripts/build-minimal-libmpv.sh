@@ -42,13 +42,7 @@ pacman -S --needed --noconfirm \
   mingw-w64-x86_64-fast_float \
   curl git tar xz make
 
-cat > "${WORK_DIR}/pkg-config-static" <<'EOF'
-#!/usr/bin/env bash
-exec /mingw64/bin/pkgconf --static "$@"
-EOF
-chmod +x "${WORK_DIR}/pkg-config-static"
-
-export PKG_CONFIG="${WORK_DIR}/pkg-config-static"
+export PKG_CONFIG="$(cygpath -m /mingw64/bin/pkgconf.exe)"
 export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:/mingw64/lib/pkgconfig"
 
 has_meson_opt() {
@@ -78,7 +72,7 @@ cd "ffmpeg-${FFMPEG_VER}"
   --target-os=mingw32 \
   --enable-static \
   --disable-shared \
-  --pkg-config="${PKG_CONFIG}" \
+  --pkg-config="/mingw64/bin/pkgconf.exe" \
   --pkg-config-flags="--static" \
   --extra-cflags="-Os -ffunction-sections -fdata-sections" \
   --extra-ldflags="-Wl,--gc-sections" \
@@ -155,6 +149,7 @@ MPV_OPTS=(
   --prefix="${PREFIX}"
   --buildtype=minsize
   -Dprefer_static=true
+  -Dc_std=gnu17
   "-Dc_args=-Os -ffunction-sections -fdata-sections"
   "-Dcpp_args=-Os -ffunction-sections -fdata-sections"
   "-Dc_link_args=-static-libgcc -static-libstdc++ -Wl,--gc-sections -Wl,-Bstatic,-lwinpthread,-Bdynamic"
