@@ -8,10 +8,13 @@ use std::sync::{
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, WebviewWindow, window::Color};
 
-/// Broadband 0 dBFS AGC + Brickwall Peak Limiter matching Velox's transparent
-/// channel-coupled compressor (`c=1` preserves stereo imaging & frequency balance).
+/// Broadcast-grade audio stabilizer: smooth -16 dBFS program leveler (`dynaudnorm`),
+/// gentle 2.5:1 soft-knee compressor (`acompressor`), and -1.0 dBFS look-ahead limiter (`alimiter`).
+/// Channel-coupled (`n=1`, `link=average`) so stereo imaging and frequency balance stay clean without saturation.
 const MPV_0DB_FILTER: &str =
-    "lavfi=[dynaudnorm=f=150:g=15:p=0.95:m=15.0:r=0.35:n=1:c=1,alimiter=limit=0.9885:attack=5:release=50:level=disabled]";
+    "lavfi=[dynaudnorm=f=300:g=31:p=0.891:m=18.0:r=0.16:n=1:c=1,acompressor=threshold=-15dB:ratio=2.5:attack=12:release=180:knee=4dB:link=average,alimiter=limit=0.8913:attack=5:release=85:level=disabled]";
+const MPV_FALLBACK_FILTER: &str =
+    "lavfi=[dynaudnorm=f=300:g=31:p=0.891:m=18.0:r=0.16:n=1:c=1,alimiter=limit=0.8913:attack=5:release=85:level=disabled]";
 
 pub const VELOX_IDLE_BG: Color = Color(11, 15, 23, 255);
 pub const VELOX_TRANSPARENT_BG: Color = Color(0, 0, 0, 0);
@@ -735,14 +738,17 @@ pub fn mpv_set_compressor(enabled: bool, state: State<'_, MpvState>) -> Result<(
     let guard = state.controller.lock().map_err(|e| e.to_string())?;
     let ctrl = guard.as_ref().ok_or("libmpv not initialized")?;
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
-    let af = if enabled { MPV_0DB_FILTER } else { "" };
-    if let Err(err) = mpv.set_property("af", af) {
-        if enabled {
-            let _ = mpv.set_property("af", "");
-        }
-        return Err(err.to_string());
+    if !enabled {
+        return mpv.set_property("af", "").map_err(|e| e.to_string());
     }
-    Ok(())
+    if mpv.set_property("af", MPV_0DB_FILTER).is_ok() {
+        return Ok(());
+    }
+    if mpv.set_property("af", MPV_FALLBACK_FILTER).is_ok() {
+        return Ok(());
+    }
+    let _ = mpv.set_property("af", "");
+    Err("Failed to initialize libmpv audio stabilizer filter".to_string())
 }
 
 #[tauri::command]

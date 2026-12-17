@@ -19,11 +19,71 @@ on:
         type: string
         default: ''
 
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  prepare-version:
+    runs-on: ubuntu-24.04
+    outputs:
+      release_sha: ${{ steps.resolve.outputs.release_sha }}
+      tag_name: ${{ steps.resolve.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Analyze change depth, bump version & push tag
+        id: bump
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.actor != 'github-actions[bot]'
+        run: |
+          node .github/scripts/bump-version.mjs
+
+      - name: Commit version bump and push GitHub tag
+        id: push_release
+        if: steps.bump.outputs.bumped == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml
+          git commit -m "chore(release): ${{ steps.bump.outputs.tag_name }} [skip ci]"
+          git tag -a "${{ steps.bump.outputs.tag_name }}" -m "Release ${{ steps.bump.outputs.tag_name }}"
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}" || echo "Warning: branch push skipped (protected branch)"
+          git push origin "${{ steps.bump.outputs.tag_name }}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve build ref and tag
+        id: resolve
+        run: |
+          if [ -n "${{ steps.push_release.outputs.sha }}" ]; then
+            echo "release_sha=${{ steps.push_release.outputs.sha }}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${{ steps.bump.outputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "release_sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          elif [ -n "${{ github.event.pull_request.head.sha }}" ]; then
+            echo "release_sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${{ steps.bump.outputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
   build-windows-x64:
+    needs: prepare-version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare-version.outputs.release_sha }}
 
       - uses: pnpm/action-setup@v6
         with:
@@ -123,9 +183,12 @@ jobs:
           archive: false
 
   build-linux-x64:
+    needs: prepare-version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare-version.outputs.release_sha }}
 
       - uses: pnpm/action-setup@v6
         with:
@@ -188,9 +251,12 @@ jobs:
           archive: false
 
   build-ios-ipa:
+    needs: prepare-version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare-version.outputs.release_sha }}
 
       - uses: pnpm/action-setup@v6
         with:
@@ -251,9 +317,12 @@ jobs:
           archive: false
 
   package-source:
+    needs: prepare-version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare-version.outputs.release_sha }}
 
       - name: Archive source code (.zip)
         run: git archive --format=zip --prefix=velox-player/ HEAD -o velox-player-source.zip
@@ -265,7 +334,7 @@ jobs:
           archive: false
 
   release:
-    needs: [build-windows-x64, build-linux-x64, build-ios-ipa, package-source]
+    needs: [prepare-version, build-windows-x64, build-linux-x64, build-ios-ipa, package-source]
     if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.create_release)
     runs-on: ubuntu-24.04
     permissions:
@@ -273,6 +342,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.prepare-version.outputs.release_sha }}
           fetch-depth: 0
 
       - name: Download all built binary artifacts
@@ -285,10 +355,12 @@ jobs:
         id: tag
         run: |
           git fetch --tags --quiet
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"
-          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+          if [[ -n "${{ inputs.release_tag }}" ]]; then
             TAG="${{ inputs.release_tag }}"
+          elif [[ -n "${{ needs.prepare-version.outputs.tag_name }}" ]]; then
+            TAG="${{ needs.prepare-version.outputs.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
           else
             VERSION=$(node -e "console.log(require('./src-tauri/tauri.conf.json').version)")
             BASE_TAG="v${VERSION}"
