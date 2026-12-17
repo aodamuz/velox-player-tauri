@@ -46,18 +46,14 @@ const _colorB = new THREE.Color();
 const _colorOut = new THREE.Color();
 const _capColor = new THREE.Color();
 
-function detectSoftwareWebGL(): boolean {
+function isSoftwareWebGLContext(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param) ?? '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -191,18 +187,18 @@ export class AudioStage3D {
     this.onContextLost = options.onContextLost;
 
     this.syncModeBlendsImmediate(this.currentMode);
-    this.isSoftwareGl = detectSoftwareWebGL();
 
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
-    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
     });
+    this.isSoftwareGl = isSoftwareWebGLContext(this.renderer.getContext());
+    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -219,6 +215,7 @@ export class AudioStage3D {
     this.scene.fog = new THREE.FogExp2(bgHex, 0.034);
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    pmremGenerator.compileCubemapShader();
     const roomEnv = new RoomEnvironment();
     this.envRT = pmremGenerator.fromScene(roomEnv, 0.04);
     this.scene.environment = this.envRT.texture;
@@ -527,8 +524,8 @@ export class AudioStage3D {
     this.particles = new THREE.Points(partGeo, this.particleMaterial);
     this.scene.add(this.particles);
 
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+    if (!this.isSoftwareGl && typeof this.renderer.compileAsync === 'function') {
+      void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
     }
 
     this.gsapCtx = gsap.context(() => {});
@@ -815,33 +812,8 @@ export class AudioStage3D {
   private stopLoop(): void {
     if (this.frameId !== 0) {
       cancelAnimationFrame(this.frameId);
-      clearTimeout(this.frameId);
       this.frameId = 0;
     }
-  }
-
-  private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
-    if (!sync) {
-      this.frameId = window.setTimeout(cb, 80);
-      return;
-    }
-    const poll = () => {
-      if (this.disposed) {
-        gl.deleteSync(sync);
-        return;
-      }
-      const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
-      } else {
-        gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
-      }
-    };
-    this.frameId = window.setTimeout(poll, 5);
   }
 
   private tick = (): void => {
@@ -1263,11 +1235,7 @@ export class AudioStage3D {
       return;
     }
 
-    if (this.isSoftwareGl) {
-      this.afterDraw(this.tick);
-    } else {
-      this.frameId = requestAnimationFrame(this.tick);
-    }
+    this.frameId = requestAnimationFrame(this.tick);
   };
 
   public dispose(): void {

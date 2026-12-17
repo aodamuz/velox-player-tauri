@@ -28,6 +28,32 @@ export function shouldUseTransparentWebview(isMpvMode: boolean, hasVideo: boolea
   return isMpvMode && hasVideo;
 }
 
+const WEB_NATIVE_AUDIO_EXTS = new Set([
+  'mp3',
+  'flac',
+  'wav',
+  'aac',
+  'm4a',
+  'ogg',
+  'opus',
+  'weba',
+]);
+
+export function shouldUseMpvForMedia(
+  mpvAvailable: boolean,
+  item: { isAudio: boolean; path?: string } | null,
+): boolean {
+  if (!mpvAvailable || !item || !item.path) {
+    return false;
+  }
+  if (!item.isAudio) {
+    return true;
+  }
+  const dot = item.path.lastIndexOf('.');
+  const ext = dot >= 0 ? item.path.slice(dot + 1).toLowerCase() : '';
+  return !WEB_NATIVE_AUDIO_EXTS.has(ext);
+}
+
 export function resolveHistoryEntryPath(entryId: string): string | null {
   if (!entryId.startsWith('path::')) {
     return null;

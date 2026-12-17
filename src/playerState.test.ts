@@ -5,6 +5,7 @@ import {
   getNextPlaylistIndexOnEnd,
   resolveHistoryEntryPath,
   shouldShowHistoryButton,
+  shouldUseMpvForMedia,
   shouldUseTransparentWebview,
 } from './playerState';
 import { isSupportedMediaPath, naturalCompare } from './playlist';
@@ -29,6 +30,19 @@ test('shouldUseTransparentWebview is only true when mpv mode has an active video
   assert.equal(shouldUseTransparentWebview(true, false), false);
   assert.equal(shouldUseTransparentWebview(false, true), false);
   assert.equal(shouldUseTransparentWebview(false, false), false);
+});
+
+test('shouldUseMpvForMedia uses libmpv for video and exotic audio, Web Audio for standard audio', () => {
+  assert.equal(shouldUseMpvForMedia(false, { isAudio: false, path: '/v/movie.mkv' }), false);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: false, path: '/v/movie.mkv' }), true);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: false, path: '/v/clip.mp4' }), true);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/song.mp3' }), false);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/track.FLAC' }), false);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/voice.opus' }), false);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/legacy.wma' }), true);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/apple.alac' }), true);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: true }), false);
+  assert.equal(shouldUseMpvForMedia(true, null), false);
 });
 
 test('resolveHistoryEntryPath extracts native path entries and ignores web blob entries', () => {

@@ -42,6 +42,7 @@ import {
   createIdlePlaybackSnapshot,
   getNextPlaylistIndexOnEnd,
   resolveHistoryEntryPath,
+  shouldUseMpvForMedia,
   shouldUseTransparentWebview,
 } from './playerState';
 import {
@@ -143,9 +144,10 @@ export function App() {
   const [osdVisible, setOsdVisible] = useState<boolean>(false);
   const osdTimerRef = useRef<number | null>(null);
 
-  const [isMpvMode, setIsMpvMode] = useState<boolean>(false);
-  const isMpvModeRef = useRef<boolean>(false);
-  isMpvModeRef.current = isMpvMode;
+  const [mpvAvailable, setMpvAvailable] = useState<boolean>(false);
+  const mpvAvailableRef = useRef<boolean>(false);
+  mpvAvailableRef.current = mpvAvailable;
+  const [mpvFallbackIds, setMpvFallbackIds] = useState<Set<string>>(() => new Set());
 
   const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('orbital');
   const [visualizerPalette, setVisualizerPalette] = useState<PaletteId>('cobalt');
@@ -155,6 +157,13 @@ export function App() {
   const currentItem = playlist[currentIndex] ?? null;
   const hasSource = currentItem !== null;
   const hasVideo = currentItem !== null && !currentItem.isAudio;
+  const isMpvMode = Boolean(
+    currentItem &&
+      (shouldUseMpvForMedia(mpvAvailable, currentItem) ||
+        (mpvAvailable && currentItem.path && mpvFallbackIds.has(currentItem.id))),
+  );
+  const isMpvModeRef = useRef<boolean>(false);
+  isMpvModeRef.current = isMpvMode;
   const transparentMpvSurface = shouldUseTransparentWebview(isMpvMode, hasVideo);
 
   // Toggle transparent webview only when libmpv actively renders video behind it
@@ -194,17 +203,13 @@ export function App() {
     };
   }, [isDesktopTauri]);
 
-  // Unlock/resume Web Audio synchronously on any user gesture, then unregister once running
+  // Unlock/resume Web Audio & pre-warm AudioWorklet synchronously on user gesture
   useEffect(() => {
     const cleanup = () => {
       window.removeEventListener('pointerdown', unlock, { capture: true });
       window.removeEventListener('keydown', unlock, { capture: true });
     };
     const unlock = () => {
-      if (isMpvModeRef.current) {
-        cleanup();
-        return;
-      }
       audioGraphRef.current?.unlock();
       if (audioGraphRef.current?.getState() === 'running') {
         cleanup();
@@ -331,18 +336,31 @@ export function App() {
     }
   }, [isMpvMode, compressorEnabled]);
 
-  // Load new item into libmpv (desktop) or <video> + AudioWorklet (iOS/Web)
+  // Load new item into libmpv (desktop video / fallback codecs) or HTML5 + Web Audio (audio & web/mobile)
   useEffect(() => {
     if (!currentItem) return;
 
+    const el = videoRef.current;
+
     if (isMpvMode && currentItem.path) {
+      if (el) {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      }
+      audioGraphRef.current?.reset();
       void mpvApi.load(currentItem.path, !currentItem.isAudio);
       return;
     }
 
-    const el = videoRef.current;
+    if (mpvAvailableRef.current) {
+      void mpvApi.stop();
+      document.documentElement.classList.remove('velox-mpv-video');
+    }
+
     if (!el) return;
 
+    audioGraphRef.current?.unlock();
     audioGraphRef.current?.reset();
     el.src = currentItem.url;
     el.volume = latestStateRef.current.volume;
@@ -362,7 +380,7 @@ export function App() {
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentItem?.id, isMpvMode]);
+  }, [currentItem?.id, isMpvMode, mpvAvailable]);
 
   // Fullscreen listener
   useEffect(() => {
@@ -383,12 +401,11 @@ export function App() {
 
       paths.sort((a, b) => naturalCompare(a, b));
 
-      const useMpv = isMpvModeRef.current;
       const items: MediaItem[] = paths.map((p) => {
         const id = `path::${p}`;
         const existing = sessionFilesRef.current.get(id);
         if (existing) return existing;
-        const item = createMediaItemFromPath(p, useMpv ? '' : resolveWebMediaUrl(p));
+        const item = createMediaItemFromPath(p, resolveWebMediaUrl(p));
         sessionFilesRef.current.set(id, item);
         return item;
       });
@@ -413,9 +430,7 @@ export function App() {
   );
 
   const openFilePicker = useCallback(async () => {
-    if (!isMpvModeRef.current) {
-      audioGraphRef.current?.unlock();
-    }
+    audioGraphRef.current?.unlock();
     if (isTauri()) {
       const paths = await openNativeMediaDialog();
       if (paths && paths.length > 0) {
@@ -446,7 +461,11 @@ export function App() {
       el.load();
     }
     audioGraphRef.current?.reset();
+    if (mpvAvailableRef.current) {
+      void mpvApi.stop();
+    }
 
+    setMpvFallbackIds(new Set());
     setPlaylist([]);
     setCurrentIndex(idle.currentIndex);
     setIsPlaying(idle.isPlaying);
@@ -506,11 +525,12 @@ export function App() {
 
       const mpvOk = await detectMpvBackend();
       if (disposed) return;
-      isMpvModeRef.current = mpvOk;
-      setIsMpvMode(mpvOk);
+      mpvAvailableRef.current = mpvOk;
+      setMpvAvailable(mpvOk);
 
       if (mpvOk) {
         const unlistenMpv = await listenMpvState((s) => {
+          if (!isMpvModeRef.current) return;
           setCurrentTime(s.currentTime);
           setDuration(s.duration);
           setIsPlaying(s.isPlaying);
@@ -1213,9 +1233,7 @@ export function App() {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
-    if (!isMpvModeRef.current) {
-      audioGraphRef.current?.unlock();
-    }
+    audioGraphRef.current?.unlock();
 
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
       loadFiles(e.dataTransfer.files);
@@ -1316,9 +1334,7 @@ export function App() {
         accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.m4v,.flac,.opus,.alac,.m4a"
         className="hidden"
         onChange={(e) => {
-          if (!isMpvModeRef.current) {
-            audioGraphRef.current?.unlock();
-          }
+          audioGraphRef.current?.unlock();
           const files = e.currentTarget.files;
           if (files && files.length > 0) {
             loadFiles(files);
@@ -1327,56 +1343,67 @@ export function App() {
         }}
       />
 
-      {/* Native libmpv transparent hit-surface (desktop) or HTML5/AVPlayer <video> (iOS/Web) */}
-      {isMpvMode ? (
-        hasVideo && (
-          <div
-            onClick={handleStagePrimaryClick}
-            onDblClick={() => {
-              if (!drawerOpen) {
-                handleAction({ type: 'ToggleFullscreen' });
-              }
-            }}
-            className="size-full bg-transparent"
-          />
-        )
-      ) : (
-        <video
-          ref={videoRef}
-          crossOrigin="anonymous"
-          playsInline
+      {/* Native libmpv transparent hit-surface (desktop video) */}
+      {isMpvMode && hasVideo && (
+        <div
           onClick={handleStagePrimaryClick}
           onDblClick={() => {
             if (!drawerOpen) {
               handleAction({ type: 'ToggleFullscreen' });
             }
           }}
-          onLoadedMetadata={(e) => {
-            const el = e.currentTarget;
-            setDuration(Number.isFinite(el.duration) ? el.duration : 0);
-          }}
-          onTimeUpdate={(e) => {
-            setCurrentTime(e.currentTarget.currentTime);
-          }}
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
-          onEnded={() => {
-            setIsPlaying(false);
-            if (!looping && playlist.length > 1) {
-              const nextIdx = (currentIndex + 1) % playlist.length;
-              selectPlaylistIndex(nextIdx);
-            }
-          }}
-          onError={() => {
-            if (currentItem) {
-              showOsd('Error de reproducción');
-            }
-          }}
-          className={`size-full object-contain bg-canvas ${
-            hasVideo ? 'block' : 'hidden'
-          }`}
+          className="size-full bg-transparent"
         />
       )}
+
+      {/* Persistent HTML5 media element (Web Audio visualizer for audio + Web/mobile video) */}
+      <video
+        ref={videoRef}
+        crossOrigin="anonymous"
+        playsInline
+        onClick={handleStagePrimaryClick}
+        onDblClick={() => {
+          if (!drawerOpen) {
+            handleAction({ type: 'ToggleFullscreen' });
+          }
+        }}
+        onLoadedMetadata={(e) => {
+          if (isMpvModeRef.current) return;
+          const el = e.currentTarget;
+          setDuration(Number.isFinite(el.duration) ? el.duration : 0);
+        }}
+        onTimeUpdate={(e) => {
+          if (isMpvModeRef.current) return;
+          setCurrentTime(e.currentTarget.currentTime);
+        }}
+        onPlay={() => {
+          if (!isMpvModeRef.current) setIsPlaying(true);
+        }}
+        onPause={() => {
+          if (!isMpvModeRef.current) setIsPlaying(false);
+        }}
+        onEnded={() => {
+          if (isMpvModeRef.current) return;
+          setIsPlaying(false);
+          if (!looping && playlist.length > 1) {
+            const nextIdx = (currentIndex + 1) % playlist.length;
+            selectPlaylistIndex(nextIdx);
+          }
+        }}
+        onError={() => {
+          if (isMpvModeRef.current || !currentItem) return;
+          if (mpvAvailableRef.current && currentItem.path && !mpvFallbackIds.has(currentItem.id)) {
+            setMpvFallbackIds((prev) => {
+              const next = new Set(prev);
+              next.add(currentItem.id);
+              return next;
+            });
+            return;
+          }
+          showOsd('Error de reproducción');
+        }}
+        className={!isMpvMode && hasVideo ? 'size-full object-contain bg-canvas block' : 'hidden'}
+      />
 
       {/* Empty Stage */}
       {!hasSource && (

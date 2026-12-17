@@ -298,6 +298,8 @@ export class VeloxAudioGraph {
   private enabled: boolean;
   private attachedElement: HTMLMediaElement | null = null;
   private initPromise: Promise<void> | null = null;
+  private workletLoaded = false;
+  private workletLoadPromise: Promise<boolean> | null = null;
   private freqData: Uint8Array<ArrayBuffer> | null = null;
   private timeData: Uint8Array<ArrayBuffer> | null = null;
   private prevLowEnergy = 0;
@@ -318,17 +320,44 @@ export class VeloxAudioGraph {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
-    return new AudioCtx();
+    return new AudioCtx({ latencyHint: 'interactive' });
+  }
+
+  private prewarmWorklet(ctx: AudioContext): Promise<boolean> {
+    if (this.workletLoaded) return Promise.resolve(true);
+    if (!ctx.audioWorklet) return Promise.resolve(false);
+    if (this.workletLoadPromise) return this.workletLoadPromise;
+
+    const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+    const url = URL.createObjectURL(blob);
+    this.workletLoadPromise = ctx.audioWorklet
+      .addModule(url)
+      .then(() => {
+        this.workletLoaded = true;
+        return true;
+      })
+      .catch(() => {
+        this.workletLoadPromise = null;
+        return false;
+      })
+      .finally(() => {
+        URL.revokeObjectURL(url);
+      });
+
+    return this.workletLoadPromise;
   }
 
   // Must be callable synchronously inside user gesture handlers (pointerdown/keydown/drop/click)
-  // so browsers & iOS WKWebView unlock AudioContext before any async worklet/media setup.
+  // so browsers & WebViews unlock AudioContext and pre-compile the worklet before media playback.
   public unlock(): void {
     if (!this.ctx) {
       this.ctx = this.createContext();
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      void this.prewarmWorklet(this.ctx);
     }
   }
 
@@ -356,6 +385,20 @@ export class VeloxAudioGraph {
     }
   }
 
+  private createWorkletNode(ctx: AudioContext): AudioWorkletNode {
+    const node = new AudioWorkletNode(ctx, 'velox-agc-processor', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+    });
+    node.onprocessorerror = () => {
+      this.workletNode = null;
+      this.setupFallbackNodes();
+    };
+    node.port.postMessage({ type: 'setEnabled', value: this.enabled });
+    return node;
+  }
+
   private async initInternal(element: HTMLMediaElement): Promise<void> {
     const ctx = this.ctx ?? this.createContext();
     if (!ctx) return;
@@ -371,47 +414,47 @@ export class VeloxAudioGraph {
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.12;
+    analyser.smoothingTimeConstant = 0.06;
     analyser.minDecibels = -76;
     analyser.maxDecibels = -12;
     this.analyser = analyser;
 
-    // Connect a live direct audio path synchronously BEFORE awaiting AudioWorklet load
+    // If AudioWorklet is already pre-warmed, wire the full graph synchronously before frame 0
+    if (this.workletLoaded) {
+      try {
+        const node = this.createWorkletNode(ctx);
+        this.workletNode = node;
+        source.connect(node);
+        node.connect(analyser);
+        analyser.connect(ctx.destination);
+        return;
+      } catch {
+        this.workletNode = null;
+      }
+    }
+
+    // Connect live direct audio path synchronously BEFORE awaiting AudioWorklet load
     // so playback never drops into silence while the module loads (or if it fails).
     source.connect(analyser);
     analyser.connect(ctx.destination);
 
     if (ctx.audioWorklet) {
-      try {
-        const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
-        const url = URL.createObjectURL(blob);
+      const ok = await this.prewarmWorklet(ctx);
+      if (ok) {
         try {
-          await ctx.audioWorklet.addModule(url);
-        } finally {
-          URL.revokeObjectURL(url);
-        }
-        const node = new AudioWorkletNode(ctx, 'velox-agc-processor', {
-          numberOfInputs: 1,
-          numberOfOutputs: 1,
-          outputChannelCount: [2],
-        });
-        node.onprocessorerror = () => {
-          this.workletNode = null;
-          this.setupFallbackNodes();
-        };
-        node.port.postMessage({ type: 'setEnabled', value: this.enabled });
-        this.workletNode = node;
-
-        try {
-          source.disconnect(analyser);
+          const node = this.createWorkletNode(ctx);
+          this.workletNode = node;
+          try {
+            source.disconnect(analyser);
+          } catch {
+            // ignore
+          }
+          source.connect(node);
+          node.connect(analyser);
+          return;
         } catch {
-          // ignore
+          // Fall through to DynamicsCompressorNode fallback
         }
-        source.connect(node);
-        node.connect(analyser);
-        return;
-      } catch {
-        // Fall through to DynamicsCompressorNode fallback
       }
     }
 
