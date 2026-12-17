@@ -109,7 +109,7 @@ cd "ffmpeg-${FFMPEG_VER}"
   --disable-protocols \
   --enable-protocol=file \
   --disable-filters \
-  --enable-filter=dynaudnorm,alimiter,aresample,aformat,anull,format,null
+  --enable-filter=abuffer,abuffersink,buffer,buffersink,dynaudnorm,alimiter,aresample,aformat,anull,format,null
 
 make -j"$(nproc)"
 make install

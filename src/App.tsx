@@ -157,6 +157,21 @@ export function App() {
     };
   }, []);
 
+  // Unlock/resume Web Audio synchronously on any user gesture so AudioContext never stays suspended
+  useEffect(() => {
+    const unlock = () => {
+      if (!isMpvModeRef.current) {
+        audioGraphRef.current?.unlock();
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock, { capture: true });
+      window.removeEventListener('keydown', unlock, { capture: true });
+    };
+  }, []);
+
   // Revoke object URLs on unmount
   useEffect(() => {
     const map = sessionFilesRef.current;
@@ -332,6 +347,9 @@ export function App() {
   );
 
   const openFilePicker = useCallback(async () => {
+    if (!isMpvModeRef.current) {
+      audioGraphRef.current?.unlock();
+    }
     if (isTauri()) {
       const paths = await openNativeMediaDialog();
       if (paths && paths.length > 0) {
@@ -609,6 +627,10 @@ export function App() {
       bumpControlsActivity();
       const el = videoRef.current;
 
+      if (!isMpvMode) {
+        audioGraphRef.current?.unlock();
+      }
+
       switch (action.type) {
         case 'TogglePlayPause': {
           if (!hasSource) {
@@ -623,7 +645,6 @@ export function App() {
             break;
           }
           if (!el) return;
-          audioGraphRef.current?.resume();
           if (el.paused) {
             void el.play().then(() => {
               setIsPlaying(true);
@@ -907,6 +928,9 @@ export function App() {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
+    if (!isMpvModeRef.current) {
+      audioGraphRef.current?.unlock();
+    }
 
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
       loadFiles(e.dataTransfer.files);
@@ -960,6 +984,9 @@ export function App() {
         accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.m4v,.flac,.opus,.alac,.m4a"
         className="hidden"
         onChange={(e) => {
+          if (!isMpvModeRef.current) {
+            audioGraphRef.current?.unlock();
+          }
           const files = e.currentTarget.files;
           if (files && files.length > 0) {
             loadFiles(files);
@@ -984,6 +1011,7 @@ export function App() {
       ) : (
         <video
           ref={videoRef}
+          crossOrigin="anonymous"
           playsInline
           onClick={handleStagePrimaryClick}
           onDblClick={() => {

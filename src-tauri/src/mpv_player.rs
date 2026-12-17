@@ -736,7 +736,13 @@ pub fn mpv_set_compressor(enabled: bool, state: State<'_, MpvState>) -> Result<(
     let ctrl = guard.as_ref().ok_or("libmpv not initialized")?;
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     let af = if enabled { MPV_0DB_FILTER } else { "" };
-    mpv.set_property("af", af).map_err(|e| e.to_string())
+    if let Err(err) = mpv.set_property("af", af) {
+        if enabled {
+            let _ = mpv.set_property("af", "");
+        }
+        return Err(err.to_string());
+    }
+    Ok(())
 }
 
 #[tauri::command]

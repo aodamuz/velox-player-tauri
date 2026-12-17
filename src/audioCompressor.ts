@@ -35,13 +35,14 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
     const frames = input[0].length;
 
     if (!this.enabled) {
-      for (let c = 0; c < channels; c++) {
-        output[c].set(input[c]);
+      for (let c = 0; c < output.length; c++) {
+        const src = input[c < input.length ? c : 0];
+        if (src) output[c].set(src);
       }
       return true;
     }
 
-    const sr = sampleRate > 0 ? sampleRate : 48000;
+    const sr = typeof sampleRate === 'number' && sampleRate > 0 ? sampleRate : 48000;
     const rmsAlpha = 1.0 - Math.exp(-1.0 / (0.020 * sr));
     const peakRelease = Math.exp(-1.0 / (0.080 * sr));
     const agcUp = 1.0 - Math.exp(-1.0 / (0.220 * sr));
@@ -57,7 +58,8 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
       let framePeak = 0.0;
 
       for (let c = 0; c < channels; c++) {
-        const s = input[c][f];
+        const raw = input[c][f];
+        const s = Number.isFinite(raw) ? raw : 0.0;
         frameSq += s * s;
         const a = Math.abs(s);
         if (a > framePeak) framePeak = a;
@@ -65,7 +67,8 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
 
       const meanSq = frameSq / channels;
       this.rmsEnv += rmsAlpha * (meanSq - this.rmsEnv);
-      const rms = Math.sqrt(this.rmsEnv > 0.0 ? this.rmsEnv : 0.0);
+      if (!Number.isFinite(this.rmsEnv) || this.rmsEnv < 0.0) this.rmsEnv = 0.0;
+      const rms = Math.sqrt(this.rmsEnv);
 
       if (framePeak > this.peakEnv) {
         this.peakEnv = framePeak;
@@ -90,14 +93,17 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
 
       const rate = desiredGain < this.agcGain ? agcDown : agcUp;
       this.agcGain += rate * (desiredGain - this.agcGain);
+      if (!Number.isFinite(this.agcGain)) this.agcGain = 1.0;
 
       let finalGain = this.agcGain;
       if (framePeak * finalGain > ceiling && framePeak > 1e-7) {
         finalGain = ceiling / framePeak;
       }
 
-      for (let c = 0; c < channels; c++) {
-        let val = input[c][f] * finalGain;
+      for (let c = 0; c < output.length; c++) {
+        const src = input[c < input.length ? c : 0];
+        const s = src && Number.isFinite(src[f]) ? src[f] : 0.0;
+        let val = s * finalGain;
         if (val > 0.999) val = 0.999;
         else if (val < -0.999) val = -0.999;
         output[c][f] = val;
@@ -128,6 +134,29 @@ export class VeloxAudioGraph {
     this.enabled = initialEnabled;
   }
 
+  private createContext(): AudioContext | null {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    return new AudioCtx();
+  }
+
+  // Must be callable synchronously inside user gesture handlers (pointerdown/keydown/drop/click)
+  // so browsers & iOS WKWebView unlock AudioContext before any async worklet/media setup.
+  public unlock(): void {
+    if (!this.ctx) {
+      this.ctx = this.createContext();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
+  public getState(): AudioContextState | 'uninitialized' {
+    return this.ctx ? this.ctx.state : 'uninitialized';
+  }
+
   public async attach(element: HTMLMediaElement): Promise<void> {
     if (this.attachedElement === element && this.ctx) {
       if (this.ctx.state === 'suspended') {
@@ -149,14 +178,14 @@ export class VeloxAudioGraph {
   }
 
   private async initInternal(element: HTMLMediaElement): Promise<void> {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-
-    const ctx = new AudioCtx();
+    const ctx = this.ctx ?? this.createContext();
+    if (!ctx) return;
     this.ctx = ctx;
     this.attachedElement = element;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
 
     const source = ctx.createMediaElementSource(element);
     this.source = source;
@@ -165,6 +194,11 @@ export class VeloxAudioGraph {
     analyser.fftSize = 64;
     analyser.smoothingTimeConstant = 0.78;
     this.analyser = analyser;
+
+    // Connect a live direct audio path synchronously BEFORE awaiting AudioWorklet load
+    // so playback never drops into silence while the module loads (or if it fails).
+    source.connect(analyser);
+    analyser.connect(ctx.destination);
 
     if (ctx.audioWorklet) {
       try {
@@ -180,36 +214,48 @@ export class VeloxAudioGraph {
           numberOfOutputs: 1,
           outputChannelCount: [2],
         });
+        node.onprocessorerror = () => {
+          this.workletNode = null;
+          this.setupFallbackNodes();
+        };
         node.port.postMessage({ type: 'setEnabled', value: this.enabled });
         this.workletNode = node;
 
+        try {
+          source.disconnect(analyser);
+        } catch {
+          // ignore
+        }
         source.connect(node);
         node.connect(analyser);
-        analyser.connect(ctx.destination);
         return;
       } catch {
         // Fall through to DynamicsCompressorNode fallback
       }
     }
 
-    // Fallback Web Audio broadband compressor
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -24;
-    comp.knee.value = 18;
-    comp.ratio.value = 6;
-    comp.attack.value = 0.005;
-    comp.release.value = 0.15;
+    this.setupFallbackNodes();
+  }
 
-    const makeup = ctx.createGain();
-    makeup.gain.value = this.enabled ? 2.2 : 1.0;
+  private setupFallbackNodes(): void {
+    if (!this.ctx || !this.source || !this.analyser) return;
 
-    this.fallbackComp = comp;
-    this.fallbackGain = makeup;
+    if (!this.fallbackComp) {
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -24;
+      comp.knee.value = 18;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.005;
+      comp.release.value = 0.15;
+      this.fallbackComp = comp;
+    }
 
-    source.connect(comp);
-    comp.connect(makeup);
-    makeup.connect(analyser);
-    analyser.connect(ctx.destination);
+    if (!this.fallbackGain) {
+      const makeup = this.ctx.createGain();
+      makeup.gain.value = this.enabled ? 2.0 : 1.0;
+      this.fallbackGain = makeup;
+    }
+
     this.applyFallbackBypass();
   }
 
