@@ -5,6 +5,8 @@ import {
   buildOutputFilename,
   clampContextMenuPosition,
   getAvailableFormatsForItems,
+  getContextMenuLabels,
+  groupConversionFormats,
   resolveContextTarget,
 } from './converter';
 
@@ -25,6 +27,48 @@ test('getAvailableFormatsForItems restricts audio-only items to audio formats', 
   assert.equal(withVideo.some((f) => f.id === 'mp3'), true);
 
   assert.deepEqual(getAvailableFormatsForItems([]), []);
+});
+
+test('groupConversionFormats separates non-empty audio and video groups', () => {
+  const audioGroups = groupConversionFormats(getAvailableFormatsForItems([audioItem]));
+  assert.equal(audioGroups.length, 1);
+  assert.equal(audioGroups[0].kind, 'audio');
+  assert.equal(audioGroups[0].title, 'Audio');
+
+  const mixedGroups = groupConversionFormats(getAvailableFormatsForItems([videoItem]));
+  assert.equal(mixedGroups.length, 2);
+  assert.deepEqual(
+    mixedGroups.map((g) => g.title),
+    ['Audio', 'Video'],
+  );
+
+  assert.deepEqual(groupConversionFormats([]), []);
+});
+
+test('getContextMenuLabels formats header and convert trigger labels per target mode', () => {
+  assert.deepEqual(getContextMenuLabels({ mode: 'current', items: [videoItem] }), {
+    headerLabel: 'vid.mkv',
+    convertLabel: 'Convertir actual a',
+  });
+  assert.deepEqual(getContextMenuLabels({ mode: 'history-item', items: [audioItem] }), {
+    headerLabel: 'song.wav',
+    convertLabel: 'Convertir a',
+  });
+  assert.deepEqual(
+    getContextMenuLabels({ mode: 'selected-history', items: [audioItem, audioItem2] }),
+    {
+      headerLabel: '2 seleccionados',
+      convertLabel: 'Convertir seleccionados (2)',
+    },
+  );
+  assert.deepEqual(getContextMenuLabels({ mode: 'all-history', items: [videoItem] }), {
+    headerLabel: 'Historial completo (1)',
+    convertLabel: 'Convertir historial (1)',
+  });
+  assert.deepEqual(getContextMenuLabels({ mode: 'all-history', items: [] }), {
+    headerLabel: 'Historial vacío',
+    convertLabel: 'Convertir historial',
+  });
 });
 
 test('resolveContextTarget targets clicked history item over everything else', () => {

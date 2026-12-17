@@ -5,7 +5,7 @@ interface IconProps {
 }
 
 export const HistoryIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" aria-hidden="true" className={className}>
     <line x1="4.5" y1="7" x2="19.5" y2="7" />
     <line x1="4.5" y1="12" x2="19.5" y2="12" />
     <line x1="4.5" y1="17" x2="14.5" y2="17" />
@@ -13,27 +13,27 @@ export const HistoryIcon: FunctionComponent<IconProps> = ({ className = 'size-4.
 );
 
 export const PrevIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true" className={className}>
     <rect x="5.5" y="5.5" width="1.6" height="13" rx="0.5" />
     <polygon points="18,5.5 9.5,12 18,18.5" />
   </svg>
 );
 
 export const PlayIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true" className={className}>
     <polygon points="7.5,4.5 18.5,12 7.5,19.5" />
   </svg>
 );
 
 export const PauseIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
     <rect x="6.5" y="5" width="3.5" height="14" rx="1.2" />
     <rect x="14" y="5" width="3.5" height="14" rx="1.2" />
   </svg>
 );
 
 export const NextIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true" className={className}>
     <polygon points="6,5.5 14.5,12 6,18.5" />
     <rect x="17" y="5.5" width="1.6" height="13" rx="0.5" />
   </svg>
@@ -44,7 +44,7 @@ export const SpeakerIcon: FunctionComponent<{ muted: boolean; volume: number; cl
   volume,
   className = 'size-4.5',
 }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <polygon points="3.5,9.5 7.5,9.5 12.5,5.5 12.5,18.5 7.5,14.5 3.5,14.5" />
     {muted || volume <= 0.01 ? (
       <>
@@ -61,7 +61,7 @@ export const SpeakerIcon: FunctionComponent<{ muted: boolean; volume: number; cl
 );
 
 export const CompressorIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" aria-hidden="true" className={className}>
     <line x1="4" y1="5.5" x2="20" y2="5.5" strokeWidth="1.8" />
     <line x1="5.5" y1="9.5" x2="5.5" y2="18.5" strokeWidth="2.1" />
     <line x1="9.5" y1="8.5" x2="9.5" y2="18.5" strokeWidth="2.1" />
@@ -71,7 +71,7 @@ export const CompressorIcon: FunctionComponent<IconProps> = ({ className = 'size
 );
 
 export const LoopIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <polyline points="4,11 4,8 6.5,6.5 19,6.5" />
     <polyline points="16.5,4 19.5,6.5 16.5,9" />
     <polyline points="20,13 20,16 17.5,17.5 5,17.5" />
@@ -80,14 +80,14 @@ export const LoopIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' 
 );
 
 export const FolderOpenIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <polyline points="3.5,18.5 3.5,6.5 9.5,6.5 11.5,8.5 19.5,8.5 19.5,11" />
     <polygon points="3.5,18.5 6.2,11.5 21,11.5 18.5,18.5" />
   </svg>
 );
 
 export const FullscreenIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <polyline points="4.5,9 4.5,4.5 9,4.5" />
     <polyline points="15,4.5 19.5,4.5 19.5,9" />
     <polyline points="19.5,15 19.5,19.5 15,19.5" />
@@ -96,7 +96,7 @@ export const FullscreenIcon: FunctionComponent<IconProps> = ({ className = 'size
 );
 
 export const ExitFullscreenIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <polyline points="4.5,9 9,9 9,4.5" />
     <polyline points="15,4.5 15,9 19.5,9" />
     <polyline points="19.5,15 15,15 15,19.5" />
@@ -105,7 +105,7 @@ export const ExitFullscreenIcon: FunctionComponent<IconProps> = ({ className = '
 );
 
 export const ConvertIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <path d="M4 7h12" />
     <polyline points="13,4 16,7 13,10" />
     <path d="M20 17H8" />
@@ -114,16 +114,52 @@ export const ConvertIcon: FunctionComponent<IconProps> = ({ className = 'size-4'
 );
 
 export const ChevronRightIcon: FunctionComponent<IconProps> = ({ className = 'size-3.5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <polyline points="9,6 15,12 9,18" />
   </svg>
 );
 
 export const TrashIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <polyline points="4,7 20,7" />
     <path d="M9 7V4.8c0-.44.36-.8.8-.8h4.4c.44 0 .8.36.8.8V7" />
     <path d="M6.5 7l1 12.2c.04.45.42.8.88.8h7.24c.46 0 .84-.35.88-.8l1-12.2" />
   </svg>
 );
 
+export const CloseIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true" className={className}>
+    <line x1="6" y1="6" x2="18" y2="18" />
+    <line x1="18" y1="6" x2="6" y2="18" />
+  </svg>
+);
+
+export const CheckIcon: FunctionComponent<IconProps> = ({ className = 'size-3.5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+    <polyline points="5,13 10,18 19,7" />
+  </svg>
+);
+
+export const MoreVerticalIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+    <circle cx="12" cy="5.5" r="1.6" />
+    <circle cx="12" cy="12" r="1.6" />
+    <circle cx="12" cy="18.5" r="1.6" />
+  </svg>
+);
+
+export const MusicNoteIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+    <path d="M9 18V6l11-2v12" />
+    <circle cx="6.5" cy="18" r="2.5" />
+    <circle cx="17.5" cy="16" r="2.5" />
+  </svg>
+);
+
+export const FilmIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <line x1="7" y1="5" x2="7" y2="19" />
+    <line x1="17" y1="5" x2="17" y2="19" />
+  </svg>
+);

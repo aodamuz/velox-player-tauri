@@ -1,13 +1,15 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { VeloxAudioGraph } from '../audioCompressor';
+import { MusicNoteIcon } from './Icons';
 
-const BAR_COUNT = 9;
-const IDLE_SCALE = 0.22;
+const BAR_COUNT = 24;
+const IDLE_SCALE = 0.16;
 
 interface AudioVisualizerProps {
   isPlaying: boolean;
   title: string;
   subtitle: string;
+  compressorEnabled?: boolean;
   audioGraph: VeloxAudioGraph | null;
   onClick: () => void;
 }
@@ -16,6 +18,7 @@ export function AudioVisualizer({
   isPlaying,
   title,
   subtitle,
+  compressorEnabled = true,
   audioGraph,
   onClick,
 }: AudioVisualizerProps) {
@@ -26,12 +29,17 @@ export function AudioVisualizer({
       for (let i = 0; i < BAR_COUNT; i++) {
         const el = barRefs.current[i];
         if (el) {
-          el.style.transform = `scaleY(${IDLE_SCALE})`;
+          const wave = IDLE_SCALE + 0.08 * Math.sin((i / (BAR_COUNT - 1)) * Math.PI);
+          el.style.transform = `scaleY(${wave.toFixed(3)})`;
         }
       }
     };
 
-    if (!isPlaying) {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (!isPlaying || reducedMotion) {
       applyIdle();
       return;
     }
@@ -61,9 +69,10 @@ export function AudioVisualizer({
       for (let i = 0; i < BAR_COUNT; i++) {
         const el = barRefs.current[i];
         if (!el) continue;
-        const amp = hasSignal && bands
-          ? Math.max(0.2, Math.min(1, 0.2 + bands[i] * 0.85))
-          : 0.35 + 0.65 * (Math.sin(now * 7.5 + i * 0.85) * 0.5 + 0.5);
+        const amp =
+          hasSignal && bands
+            ? Math.max(0.14, Math.min(1, 0.16 + bands[i] * 0.88))
+            : 0.28 + 0.62 * (Math.sin(now * 6.5 + i * 0.55) * 0.5 + 0.5);
         el.style.transform = `scaleY(${amp.toFixed(3)})`;
       }
 
@@ -93,24 +102,43 @@ export function AudioVisualizer({
       type="button"
       onClick={onClick}
       aria-label={isPlaying ? `Pausar ${title}` : `Reproducir ${title}`}
-      className="mb-22.5 flex flex-col items-center justify-center px-8 text-center cursor-pointer bg-transparent border-0"
+      className="group mb-22 w-full max-w-2xl mx-4 rounded-2xl bg-panel/75 border border-border-subtle px-5 sm:px-8 py-8 sm:py-10 text-center shadow-visualizer cursor-pointer transition-colors duration-150 hover:border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
     >
-      <div className="size-27 rounded-full bg-visualizer-surface border-visualizer border-sky-400/85 flex items-center justify-center gap-visualizer-gap shadow-visualizer">
+      <div className="mx-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-caption font-medium text-ink-soft">
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <MusicNoteIcon className="size-4 text-sky-400 shrink-0" />
+          <span>{isPlaying ? 'Reproduciendo audio' : 'En pausa'}</span>
+        </span>
+        <span aria-hidden="true">·</span>
+        <span className="whitespace-nowrap">
+          {compressorEnabled ? 'Compresor 0 dB activo' : 'Audio directo'}
+        </span>
+      </div>
+
+      <div
+        aria-hidden="true"
+        className="mt-6 mx-auto h-20 sm:h-24 w-full max-w-md rounded-xl bg-visualizer-surface border border-border-subtle px-4 sm:px-5 flex items-center justify-center gap-1.5"
+      >
         {Array.from({ length: BAR_COUNT }, (_, i) => (
           <div
             key={i}
             ref={(el) => {
               barRefs.current[i] = el;
             }}
-            className="w-1 h-9.5 rounded-xs bg-sky-400 origin-center will-change-transform"
+            className={`w-1.5 h-12 sm:h-14 rounded-full origin-center will-change-transform transition-colors duration-150 ${
+              isPlaying
+                ? 'bg-gradient-to-t from-sky-500 to-sky-300'
+                : 'bg-white/25 group-hover:bg-sky-400/50'
+            }`}
             style={{ transform: `scaleY(${IDLE_SCALE})` }}
           />
         ))}
       </div>
-      <h2 className="mt-6 max-w-stage-title truncate text-xl font-semibold text-ink-bright">
+
+      <h2 className="mt-6 sm:mt-7 max-w-full truncate text-lg sm:text-2xl font-semibold tracking-[-0.01em] text-ink-bright">
         {title}
       </h2>
-      <p className="mt-1.5 text-caption font-semibold text-ink-muted">
+      <p className="mt-2 text-caption font-medium text-ink-muted tabular-nums">
         {subtitle}
       </p>
     </button>

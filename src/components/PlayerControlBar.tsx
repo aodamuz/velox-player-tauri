@@ -1,0 +1,305 @@
+import type { ComponentChildren, RefObject } from 'preact';
+import type { PlayerAction } from '../shortcuts';
+import { formatDuration } from '../shortcuts';
+import {
+  CompressorIcon,
+  ExitFullscreenIcon,
+  FolderOpenIcon,
+  FullscreenIcon,
+  HistoryIcon,
+  LoopIcon,
+  NextIcon,
+  PauseIcon,
+  PlayIcon,
+  PrevIcon,
+  SpeakerIcon,
+} from './Icons';
+import { SeekBar } from './SeekBar';
+
+interface PlayerControlBarProps {
+  hasVideo: boolean;
+  isPlaying: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+  compressorEnabled: boolean;
+  speed: number;
+  looping: boolean;
+  fullscreen: boolean;
+  drawerOpen: boolean;
+  draggingSeek: boolean;
+  draggingVolume: boolean;
+  showControls: boolean;
+  volBarRef: RefObject<HTMLDivElement | null>;
+  onActivity: () => void;
+  onDragSeekChange: (dragging: boolean) => void;
+  onDragVolumeChange: (dragging: boolean) => void;
+  onSeekRatio: (ratio: number) => void;
+  onVolumeAtClientX: (clientX: number) => void;
+  onAction: (action: PlayerAction) => void;
+  onCycleSpeed: () => void;
+}
+
+function formatSpeed(speed: number): string {
+  const fixed = speed.toFixed(2);
+  const trimmed = fixed.replace(/0+$/, '').replace(/\.$/, '');
+  return `${trimmed}x`;
+}
+
+export function PlayerControlBar({
+  hasVideo,
+  isPlaying,
+  currentTime,
+  duration,
+  volume,
+  muted,
+  compressorEnabled,
+  speed,
+  looping,
+  fullscreen,
+  drawerOpen,
+  draggingSeek,
+  draggingVolume,
+  showControls,
+  volBarRef,
+  onActivity,
+  onDragSeekChange,
+  onDragVolumeChange,
+  onSeekRatio,
+  onVolumeAtClientX,
+  onAction,
+  onCycleSpeed,
+}: PlayerControlBarProps) {
+  const volPct = muted ? 0 : Math.min(100, Math.max(0, volume * 100));
+
+  const dockContent = (
+    <div
+      className={
+        hasVideo
+          ? 'mx-auto w-full max-w-5xl flex flex-col gap-2'
+          : 'mx-auto w-full max-w-4xl rounded-2xl bg-surface/95 border border-border-bar px-3.5 sm:px-5 py-2.5 shadow-2xl flex flex-col gap-1.5'
+      }
+    >
+      <SeekBar
+        currentTime={currentTime}
+        duration={duration}
+        dragging={draggingSeek}
+        onDragChange={onDragSeekChange}
+        onSeekRatio={onSeekRatio}
+      />
+
+      <div className="flex items-center justify-between gap-2 h-10">
+        {/* Left Transport Cluster */}
+        <div className="flex items-center gap-1 min-w-0">
+          <ControlButton
+            active={drawerOpen}
+            tooltip="Historial (H)"
+            onClick={() => onAction({ type: 'ToggleHistory' })}
+          >
+            <HistoryIcon />
+          </ControlButton>
+
+          <ControlButton
+            tooltip="Anterior (P)"
+            hideOnNarrow
+            onClick={() => onAction({ type: 'PrevTrack' })}
+          >
+            <PrevIcon />
+          </ControlButton>
+
+          <button
+            type="button"
+            onClick={() => onAction({ type: 'TogglePlayPause' })}
+            aria-label={isPlaying ? 'Pausar (Space)' : 'Reproducir (Space)'}
+            className="group relative mx-0.5 size-9.5 rounded-full bg-white text-zinc-950 hover:bg-sky-300 transition-colors duration-150 flex items-center justify-center shrink-0 shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          >
+            {isPlaying ? <PauseIcon className="size-4.5" /> : <PlayIcon className="size-4.5 translate-x-px" />}
+            <TooltipLabel text={isPlaying ? 'Pausar (Space)' : 'Reproducir (Space)'} />
+          </button>
+
+          <ControlButton
+            tooltip="Siguiente (N)"
+            hideOnNarrow
+            onClick={() => onAction({ type: 'NextTrack' })}
+          >
+            <NextIcon />
+          </ControlButton>
+
+          <span className="ml-1 sm:ml-2.5 font-mono text-micro sm:text-caption text-ink-time whitespace-nowrap shrink-0 tabular-nums">
+            {formatDuration(currentTime)} <span className="text-ink-subtle">/</span> {formatDuration(duration)}
+          </span>
+        </div>
+
+        {/* Right Utility Cluster */}
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          <ControlButton
+            active={muted}
+            hideOnNarrow
+            tooltip={muted ? 'Activar sonido (M)' : 'Silenciar (M)'}
+            onClick={() => onAction({ type: 'ToggleMute' })}
+          >
+            <SpeakerIcon muted={muted} volume={volume} />
+          </ControlButton>
+
+          <div
+            ref={volBarRef}
+            role="slider"
+            tabIndex={0}
+            aria-label="Volumen"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(volPct)}
+            aria-valuetext={`${Math.round(volPct)}%`}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              onDragVolumeChange(true);
+              onVolumeAtClientX(e.clientX);
+            }}
+            onPointerMove={(e) => {
+              if (draggingVolume) {
+                onVolumeAtClientX(e.clientX);
+              }
+            }}
+            onPointerUp={(e) => {
+              if (draggingVolume) {
+                onDragVolumeChange(false);
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                e.stopPropagation();
+                onAction({ type: 'AdjustVolume', delta: 0.05 });
+              } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                e.stopPropagation();
+                onAction({ type: 'AdjustVolume', delta: -0.05 });
+              }
+            }}
+            onPointerLeave={() => onDragVolumeChange(false)}
+            className="w-20 h-8.5 mx-1.5 items-center cursor-pointer hidden sm:flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 group"
+          >
+            <div className="relative w-full h-1 rounded-full bg-white/18">
+              <div
+                className="h-full rounded-full bg-ink-control"
+                style={{ width: `${volPct}%` }}
+              />
+              <div
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-2.5 rounded-full bg-white shadow transition-transform group-hover:scale-125"
+                style={{ left: `${volPct}%` }}
+              />
+            </div>
+          </div>
+
+          <ControlButton
+            active={compressorEnabled}
+            tooltip={
+              compressorEnabled
+                ? 'Compresor 0 dB: Activo (C)'
+                : 'Compresor 0 dB: Inactivo (C)'
+            }
+            onClick={() => onAction({ type: 'ToggleCompressor' })}
+          >
+            <CompressorIcon />
+          </ControlButton>
+
+          <button
+            type="button"
+            onClick={onCycleSpeed}
+            aria-label={`Velocidad ${formatSpeed(speed)}`}
+            className={`group relative h-8.5 min-w-9 sm:min-w-11 px-1.5 sm:px-2 rounded-lg font-mono text-micro font-medium tabular-nums transition-colors flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              Math.abs(speed - 1.0) > 0.01
+                ? 'bg-sky-400/18 hover:bg-sky-400/26 text-sky-300'
+                : 'hover:bg-white/10 text-ink-btn hover:text-white'
+            }`}
+          >
+            {formatSpeed(speed)}
+            <TooltipLabel text="Velocidad ([ / ])" />
+          </button>
+
+          <ControlButton
+            active={looping}
+            hideOnNarrow
+            tooltip="Repetir (R)"
+            onClick={() => onAction({ type: 'ToggleLoop' })}
+          >
+            <LoopIcon />
+          </ControlButton>
+
+          <ControlButton
+            tooltip="Abrir archivo (O)"
+            onClick={() => onAction({ type: 'OpenFile' })}
+          >
+            <FolderOpenIcon />
+          </ControlButton>
+
+          <ControlButton
+            active={fullscreen}
+            tooltip={fullscreen ? 'Salir de pantalla completa (F)' : 'Pantalla completa (F)'}
+            onClick={() => onAction({ type: 'ToggleFullscreen' })}
+          >
+            {fullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
+          </ControlButton>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      onMouseEnter={onActivity}
+      onMouseMove={onActivity}
+      className={`fixed bottom-0 inset-x-0 z-30 transition-opacity duration-200 ${
+        hasVideo
+          ? 'bg-gradient-to-t from-black/88 via-black/48 to-transparent pt-12 pb-4 px-4 sm:px-6'
+          : 'px-3.5 sm:px-5 pb-4'
+      } ${showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
+    >
+      {dockContent}
+    </div>
+  );
+}
+
+interface ControlButtonProps {
+  active?: boolean;
+  hideOnNarrow?: boolean;
+  tooltip: string;
+  onClick: () => void;
+  children: ComponentChildren;
+}
+
+function ControlButton({
+  active = false,
+  hideOnNarrow = false,
+  tooltip,
+  onClick,
+  children,
+}: ControlButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={tooltip}
+      className={`group relative size-8.5 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+        hideOnNarrow ? 'hidden sm:flex' : 'flex'
+      } ${
+        active
+          ? 'bg-sky-400/18 hover:bg-sky-400/28 text-sky-300'
+          : 'hover:bg-white/10 text-ink-btn hover:text-white'
+      }`}
+    >
+      {children}
+      <TooltipLabel text={tooltip} />
+    </button>
+  );
+}
+
+function TooltipLabel({ text }: { text: string }) {
+  return (
+    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-md bg-surface border border-border-strong text-tiny font-medium text-ink-primary whitespace-nowrap shadow-lg z-50">
+      {text}
+    </span>
+  );
+}

@@ -1,5 +1,5 @@
 import type { ConversionProgressState } from '../ffmpegRunner';
-import { ConvertIcon } from './Icons';
+import { CheckIcon, CloseIcon, ConvertIcon } from './Icons';
 
 interface ConversionPanelProps {
   state: ConversionProgressState;
@@ -19,7 +19,7 @@ export function ConversionPanel({
   const statusText = (() => {
     switch (state.status) {
       case 'loading':
-        return state.message || 'Cargando motor FFmpeg...';
+        return state.message || 'Cargando motor FFmpeg…';
       case 'converting':
         return state.totalJobs > 1
           ? `Convirtiendo ${currentNum}/${state.totalJobs} a ${state.targetFormat.toUpperCase()}`
@@ -33,16 +33,26 @@ export function ConversionPanel({
     }
   })();
 
+  const statusIcon = (() => {
+    if (state.status === 'done') {
+      return <CheckIcon className="size-4 shrink-0 text-emerald-400" />;
+    }
+    if (state.status === 'error') {
+      return <CloseIcon className="size-4 shrink-0 text-rose-400" />;
+    }
+    return <ConvertIcon className="size-4 shrink-0 text-sky-400" />;
+  })();
+
   return (
     <section
       aria-label="Progreso de conversión FFmpeg"
       aria-live="polite"
       onContextMenu={(e) => e.stopPropagation()}
-      className="fixed top-4 right-4 z-40 w-80 max-w-[calc(100vw-32px)] rounded-xl bg-surface/95 border border-border-strong/95 shadow-2xl p-3.5 text-ink-primary"
+      className="fixed top-4 right-4 z-40 w-84 max-w-[calc(100vw-32px)] rounded-2xl bg-surface/98 border border-border-strong shadow-2xl p-4 text-ink-primary"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <ConvertIcon className="size-4 shrink-0 text-sky-400" />
+          {statusIcon}
           <span className="text-label font-semibold truncate">{statusText}</span>
         </div>
         <span className="font-mono text-caption text-ink-soft tabular-nums shrink-0">
@@ -51,15 +61,13 @@ export function ConversionPanel({
       </div>
 
       {state.fileName && (
-        <p className="mt-1.5 text-micro text-ink-soft truncate">
-          {state.fileName}
-        </p>
+        <p className="mt-1.5 text-micro text-ink-soft truncate">{state.fileName}</p>
       )}
 
       {isRunning && (
-        <div className="mt-2.5 h-1.5 w-full rounded-xs bg-track/90 overflow-hidden">
+        <div className="mt-3 h-1.5 w-full rounded-full bg-track overflow-hidden">
           <div
-            className="h-full bg-sky-400 transition-all duration-150"
+            className="h-full rounded-full bg-sky-400 transition-[width] duration-150"
             style={{ width: `${state.status === 'loading' ? 15 : Math.max(4, pct)}%` }}
           />
         </div>
@@ -71,12 +79,12 @@ export function ConversionPanel({
         </p>
       )}
 
-      <div className="mt-3 flex items-center justify-end gap-2">
+      <div className="mt-3.5 flex items-center justify-end gap-2">
         {isRunning ? (
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-1 rounded-lg text-caption font-semibold text-ink-btn hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap"
+            className="px-3.5 py-1.5 rounded-lg text-caption font-medium text-ink-btn hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             Cancelar
           </button>
@@ -84,7 +92,7 @@ export function ConversionPanel({
           <button
             type="button"
             onClick={onDismiss}
-            className="px-3 py-1 rounded-lg text-caption font-semibold bg-sky-400/18 text-sky-300 hover:bg-sky-400/28 transition-colors whitespace-nowrap"
+            className="px-3.5 py-1.5 rounded-lg text-caption font-semibold bg-white/10 text-ink-primary hover:bg-white/16 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             Cerrar
           </button>

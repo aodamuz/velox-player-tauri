@@ -1,40 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useMemo, useRef } from 'preact/hooks';
 import {
   clampContextMenuPosition,
-  ConversionFormatId,
-  ConvertSourceRef,
   getAvailableFormatsForItems,
-  ResolvedContextTarget,
+  getContextMenuLabels,
 } from '../converter';
-import {
-  ChevronRightIcon,
-  ConvertIcon,
-  FolderOpenIcon,
-  PauseIcon,
-  PlayIcon,
-  TrashIcon,
-} from './Icons';
+import { ContextMenuActions } from './context-menu/ContextMenuActions';
+import type { ContextMenuProps } from './context-menu/types';
+import { useContextMenuDismiss } from './context-menu/useContextMenuDismiss';
 
-export interface ContextMenuState {
-  x: number;
-  y: number;
-  target: ResolvedContextTarget;
-  clickedHistorySelected?: boolean;
-}
+export type { ContextMenuProps, ContextMenuState } from './context-menu/types';
 
-interface ContextMenuProps {
-  menu: ContextMenuState;
-  isPlaying: boolean;
-  selectedCount: number;
-  onClose: () => void;
-  onTogglePlayPause: () => void;
-  onOpenFile: () => void;
-  onPlayHistoryItem: (id: string) => void;
-  onToggleSelectHistoryItem: (id: string) => void;
-  onRemoveHistoryItem: (id: string) => void;
-  onClearSelection: () => void;
-  onConvert: (items: ConvertSourceRef[], format: ConversionFormatId) => void;
-}
+const ESTIMATED_MENU_WIDTH = 248;
+const ESTIMATED_MENU_HEIGHT = 196;
+const SUBMENU_WIDTH = 184;
+const VIEWPORT_PADDING = 8;
+const SUBMENU_FLIP_BOTTOM_THRESHOLD = 320;
 
 export function ContextMenu({
   menu,
@@ -50,294 +30,103 @@ export function ContextMenu({
   onConvert,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [submenuOpen, setSubmenuOpen] = useState(false);
+
+  useContextMenuDismiss(menuRef, onClose);
 
   const formats = useMemo(
     () => getAvailableFormatsForItems(menu.target.items),
     [menu.target.items],
   );
-  const audioFormats = useMemo(
-    () => formats.filter((f) => f.kind === 'audio'),
-    [formats],
-  );
-  const videoFormats = useMemo(
-    () => formats.filter((f) => f.kind === 'video'),
-    [formats],
+  const { headerLabel, convertLabel } = useMemo(
+    () => getContextMenuLabels(menu.target),
+    [menu.target],
   );
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
-  const estimatedWidth = 236;
-  const estimatedHeight = 190;
   const pos = clampContextMenuPosition(
     menu.x,
     menu.y,
-    estimatedWidth,
-    estimatedHeight,
+    ESTIMATED_MENU_WIDTH,
+    ESTIMATED_MENU_HEIGHT,
     vw,
     vh,
-    176,
-    8,
+    SUBMENU_WIDTH,
+    VIEWPORT_PADDING,
   );
 
-  useEffect(() => {
-    setSubmenuOpen(false);
-  }, [menu]);
+  const runAndClose = useCallback(
+    (action: () => void) => {
+      action();
+      onClose();
+    },
+    [onClose],
+  );
 
-  useEffect(() => {
-    const onPointerDown = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    const onWindowBlur = () => onClose();
+  const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    const root = menuRef.current;
+    if (!root) return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
 
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('resize', onWindowBlur);
-    window.addEventListener('blur', onWindowBlur);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('resize', onWindowBlur);
-      window.removeEventListener('blur', onWindowBlur);
-    };
-  }, [onClose]);
+    const items = Array.from(
+      root.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not([disabled])'),
+    );
+    if (items.length === 0) return;
 
-  const { target } = menu;
-  const canConvert = target.items.length > 0 && formats.length > 0;
-
-  const headerLabel = (() => {
-    if (target.mode === 'current' && target.items[0]) {
-      return target.items[0].title;
+    e.preventDefault();
+    const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIdx = 0;
+    if (e.key === 'ArrowDown') {
+      nextIdx = activeIdx >= 0 ? (activeIdx + 1) % items.length : 0;
+    } else if (e.key === 'ArrowUp') {
+      nextIdx = activeIdx >= 0 ? (activeIdx - 1 + items.length) % items.length : items.length - 1;
+    } else if (e.key === 'End') {
+      nextIdx = items.length - 1;
     }
-    if (target.mode === 'history-item' && target.items[0]) {
-      return target.items[0].title;
-    }
-    if (target.mode === 'selected-history') {
-      return `${target.items.length} seleccionados`;
-    }
-    return target.items.length > 0
-      ? `Historial completo (${target.items.length})`
-      : 'Historial vacío';
-  })();
+    items[nextIdx]?.focus();
+  }, []);
 
-  const convertLabel = (() => {
-    if (target.mode === 'current') return 'Convertir actual a';
-    if (target.mode === 'history-item') return 'Convertir a';
-    if (target.mode === 'selected-history') {
-      return `Convertir seleccionados (${target.items.length})`;
-    }
-    if (target.items.length > 0) {
-      return `Convertir historial (${target.items.length})`;
-    }
-    return 'Convertir historial';
-  })();
-
-  const submenuVerticalClass =
-    pos.y > vh - 320 ? 'bottom-0' : 'top-0';
+  const submenuResetKey = `${menu.x}:${menu.y}:${menu.target.mode}:${menu.target.items[0]?.id ?? ''}`;
 
   return (
     <div
       ref={menuRef}
       role="menu"
       aria-label="Menú contextual"
+      onKeyDown={handleKeyDown}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
       }}
       style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-      className="fixed z-50 w-59 rounded-xl bg-surface/98 border border-border-strong/95 shadow-2xl py-1.5 text-label text-ink-primary"
+      className="fixed z-50 w-62 rounded-xl bg-surface border border-border-strong shadow-2xl py-1.5 text-label text-ink-primary"
     >
-      <div className="px-3 py-1.5 text-micro font-semibold text-ink-soft truncate border-b border-border-subtle/60 mb-1">
+      <div
+        title={headerLabel}
+        className="px-3.5 py-2 text-micro font-semibold text-ink-soft truncate border-b border-border-subtle mb-1"
+      >
         {headerLabel}
       </div>
 
-      {target.mode === 'current' && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onTogglePlayPause();
-            onClose();
-          }}
-          className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-sky-400/15 hover:text-sky-300 transition-colors whitespace-nowrap"
-        >
-          {isPlaying ? <PauseIcon className="size-4 shrink-0" /> : <PlayIcon className="size-4 shrink-0" />}
-          <span>{isPlaying ? 'Pausar' : 'Reproducir'}</span>
-        </button>
-      )}
-
-      {target.mode === 'history-item' && target.items[0] && (
-        <>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onPlayHistoryItem(target.items[0].id);
-              onClose();
-            }}
-            className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-sky-400/15 hover:text-sky-300 transition-colors whitespace-nowrap"
-          >
-            <PlayIcon className="size-4 shrink-0" />
-            <span>Reproducir</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onToggleSelectHistoryItem(target.items[0].id);
-              onClose();
-            }}
-            className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-sky-400/15 hover:text-sky-300 transition-colors whitespace-nowrap"
-          >
-            <span className="size-4 shrink-0 flex items-center justify-center text-sky-400 font-semibold">
-              {menu.clickedHistorySelected ? '✓' : '○'}
-            </span>
-            <span>{menu.clickedHistorySelected ? 'Deseleccionar' : 'Seleccionar'}</span>
-          </button>
-        </>
-      )}
-
-      {/* FFmpeg Convert Submenu Trigger */}
-      <div
-        className="relative"
-        onMouseEnter={() => {
-          if (canConvert) setSubmenuOpen(true);
-        }}
-        onMouseLeave={() => setSubmenuOpen(false)}
-      >
-        <button
-          type="button"
-          role="menuitem"
-          aria-haspopup="menu"
-          aria-expanded={submenuOpen}
-          disabled={!canConvert}
-          onClick={() => {
-            if (canConvert) setSubmenuOpen(true);
-          }}
-          className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors whitespace-nowrap ${
-            canConvert
-              ? 'hover:bg-sky-400/15 hover:text-sky-300 text-ink-primary'
-              : 'text-ink-subtle/60 cursor-not-allowed'
-          }`}
-        >
-          <span className="flex items-center gap-2.5 min-w-0">
-            <ConvertIcon className="size-4 shrink-0 text-sky-400" />
-            <span className="truncate">{convertLabel}</span>
-          </span>
-          <ChevronRightIcon className="size-3.5 shrink-0 text-ink-soft" />
-        </button>
-
-        {canConvert && submenuOpen && (
-          <div
-            role="menu"
-            aria-label="Formatos de conversión"
-            className={`absolute ${submenuVerticalClass} ${
-              pos.openSubmenuLeft ? 'right-full mr-1' : 'left-full ml-1'
-            } w-44 max-h-80 overflow-y-auto velox-scroll rounded-xl bg-surface/98 border border-border-strong/95 shadow-2xl py-1.5 z-50`}
-          >
-            {audioFormats.length > 0 && (
-              <div>
-                <div className="px-3 py-1 text-tiny font-semibold text-ink-subtle">
-                  Audio
-                </div>
-                {audioFormats.map((fmt) => (
-                  <button
-                    key={fmt.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onConvert(target.items, fmt.id);
-                      onClose();
-                    }}
-                    className="w-full px-3 py-1.5 flex items-center justify-between text-left text-label text-ink-primary hover:bg-sky-400/15 hover:text-sky-300 transition-colors whitespace-nowrap"
-                  >
-                    <span>Convertir a {fmt.label}</span>
-                    <span className="text-tiny text-ink-subtle font-mono">.{fmt.extension}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {videoFormats.length > 0 && (
-              <div className={audioFormats.length > 0 ? 'mt-1 pt-1 border-t border-border-subtle/60' : ''}>
-                <div className="px-3 py-1 text-tiny font-semibold text-ink-subtle">
-                  Video
-                </div>
-                {videoFormats.map((fmt) => (
-                  <button
-                    key={fmt.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onConvert(target.items, fmt.id);
-                      onClose();
-                    }}
-                    className="w-full px-3 py-1.5 flex items-center justify-between text-left text-label text-ink-primary hover:bg-sky-400/15 hover:text-sky-300 transition-colors whitespace-nowrap"
-                  >
-                    <span>Convertir a {fmt.label}</span>
-                    <span className="text-tiny text-ink-subtle font-mono">.{fmt.extension}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {(target.mode === 'selected-history' || target.mode === 'all-history') && selectedCount > 0 && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onClearSelection();
-            onClose();
-          }}
-          className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-sky-400/15 hover:text-sky-300 transition-colors whitespace-nowrap"
-        >
-          <span className="size-4 shrink-0 flex items-center justify-center text-ink-soft">✕</span>
-          <span>Limpiar selección ({selectedCount})</span>
-        </button>
-      )}
-
-      {target.mode === 'history-item' && target.items[0] && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onRemoveHistoryItem(target.items[0].id);
-            onClose();
-          }}
-          className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-rose-300 hover:bg-rose-500/15 transition-colors whitespace-nowrap"
-        >
-          <TrashIcon className="size-4 shrink-0" />
-          <span>Quitar del historial</span>
-        </button>
-      )}
-
-      {target.mode !== 'history-item' && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onOpenFile();
-            onClose();
-          }}
-          className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-sky-400/15 hover:text-sky-300 transition-colors whitespace-nowrap border-t border-border-subtle/60 mt-1 pt-2"
-        >
-          <FolderOpenIcon className="size-4 shrink-0" />
-          <span>Abrir archivo...</span>
-        </button>
-      )}
+      <ContextMenuActions
+        target={menu.target}
+        convertLabel={convertLabel}
+        formats={formats}
+        isPlaying={isPlaying}
+        selectedCount={selectedCount}
+        clickedHistorySelected={menu.clickedHistorySelected}
+        openSubmenuLeft={pos.openSubmenuLeft}
+        openSubmenuUpward={pos.y > vh - SUBMENU_FLIP_BOTTOM_THRESHOLD}
+        submenuResetKey={submenuResetKey}
+        onRunAndClose={runAndClose}
+        onTogglePlayPause={onTogglePlayPause}
+        onOpenFile={onOpenFile}
+        onPlayHistoryItem={onPlayHistoryItem}
+        onToggleSelectHistoryItem={onToggleSelectHistoryItem}
+        onRemoveHistoryItem={onRemoveHistoryItem}
+        onClearSelection={onClearSelection}
+        onConvert={onConvert}
+      />
     </div>
   );
 }

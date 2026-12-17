@@ -1,5 +1,4 @@
 import type {
-  ComponentChildren,
   TargetedDragEvent,
   TargetedMouseEvent,
   TargetedWheelEvent,
@@ -7,25 +6,12 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isTauri } from '@tauri-apps/api/core';
 import { VeloxAudioGraph } from './audioCompressor';
-import veloxLogo from './assets/logo.webp';
 import { AudioVisualizer } from './components/AudioVisualizer';
 import { ContextMenu, ContextMenuState } from './components/ContextMenu';
 import { ConversionPanel } from './components/ConversionPanel';
+import { EmptyStage } from './components/EmptyStage';
 import { HistoryDrawer } from './components/HistoryDrawer';
-import {
-  CompressorIcon,
-  ExitFullscreenIcon,
-  FolderOpenIcon,
-  FullscreenIcon,
-  HistoryIcon,
-  LoopIcon,
-  NextIcon,
-  PauseIcon,
-  PlayIcon,
-  PrevIcon,
-  SpeakerIcon,
-} from './components/Icons';
-import { SeekBar } from './components/SeekBar';
+import { PlayerControlBar } from './components/PlayerControlBar';
 import {
   ContextZone,
   ConversionFormatId,
@@ -81,12 +67,6 @@ const LEFT_TRIGGER_PX = 24;
 const OSD_DURATION_MS = 1350;
 const PERSIST_DEBOUNCE_MS = 250;
 
-function formatSpeed(speed: number): string {
-  const fixed = speed.toFixed(2);
-  const trimmed = fixed.replace(/0+$/, '').replace(/\.$/, '');
-  return `${trimmed}x`;
-}
-
 export function App() {
   const initialPrefs = useMemo(() => loadPersistedState(), []);
 
@@ -124,6 +104,8 @@ export function App() {
   const drawerLeaveTimerRef = useRef<number | null>(null);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const contextMenuOpenRef = useRef(false);
+  contextMenuOpenRef.current = Boolean(contextMenu);
   const [conversionState, setConversionState] = useState<ConversionProgressState | null>(null);
   const conversionCtrlRef = useRef<ConversionController | null>(null);
 
@@ -644,6 +626,16 @@ export function App() {
     });
   }, [history]);
 
+  const selectHistoryRange = useCallback((ids: string[]) => {
+    setSelectedHistoryIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
   const clearHistorySelection = useCallback(() => {
     setSelectedHistoryIds(new Set());
   }, []);
@@ -1037,11 +1029,14 @@ export function App() {
   };
 
   const handleDrawerLeave = () => {
+    if (contextMenuOpenRef.current) return;
     if (drawerLeaveTimerRef.current !== null) {
       window.clearTimeout(drawerLeaveTimerRef.current);
     }
     drawerLeaveTimerRef.current = window.setTimeout(() => {
-      setDrawerOpen(false);
+      if (!contextMenuOpenRef.current) {
+        setDrawerOpen(false);
+      }
     }, DRAWER_HIDE_DELAY_MS);
   };
 
@@ -1087,7 +1082,6 @@ export function App() {
 
   const hideCursor =
     hasVideo && isPlaying && !showControls && !drawerOpen && !contextMenu;
-  const volPct = muted ? 0 : Math.min(100, Math.max(0, volume * 100));
   const selectedCount = history.filter((h) => selectedHistoryIds.has(h.id)).length;
 
   return (
@@ -1183,37 +1177,39 @@ export function App() {
         />
       )}
 
-      {/* Empty State */}
+      {/* Empty Stage */}
       {!hasSource && (
-        <button
-          type="button"
-          onClick={() => void openFilePicker()}
-          aria-label="Abrir archivo de video o audio"
-          className="mb-17.5 w-125 max-w-dropzone-max rounded-panel bg-panel border border-border-subtle px-6 py-7 text-center shadow-2xl cursor-pointer transition-colors hover:border-sky-400/60"
+        <EmptyStage
+          history={history}
+          selectedIds={selectedHistoryIds}
+          onOpenFile={() => void openFilePicker()}
+          onSelectHistory={openHistoryEntry}
+          onToggleSelected={toggleSelectHistoryItem}
+          onOpenHistoryDrawer={() => setDrawerOpen(true)}
+          onContextMenuHistoryItem={(e, entry) =>
+            openContextMenuAt(e.clientX, e.clientY, 'history-item', entry.id)
+          }
+        />
+      )}
+
+      {/* Now-Playing Top Bar (video only; audio uses center stage title) */}
+      {hasSource && hasVideo && currentItem && (
+        <header
+          className={`pointer-events-none fixed top-0 inset-x-0 z-20 px-5 py-4 flex items-center justify-between gap-4 transition-opacity duration-200 bg-gradient-to-b from-black/75 to-transparent ${
+            showControls ? 'opacity-100' : 'opacity-0'
+          }`}
         >
-          <div className="relative mx-auto -mt-3 mb-1 w-64 flex items-center justify-center">
-            <img
-              src={veloxLogo}
-              alt=""
-              aria-hidden="true"
-              draggable={false}
-              className="pointer-events-none absolute inset-0 w-full h-auto object-contain blur-md opacity-80 saturate-150 scale-105"
-            />
-            <img
-              src={veloxLogo}
-              alt="Velox Player"
-              draggable={false}
-              className="relative w-full h-auto object-contain"
-            />
+          <div className="min-w-0 flex items-center gap-2.5">
+            <h1 className="truncate text-sm font-semibold text-ink-bright">
+              {currentItem.title}
+            </h1>
+            {playlist.length > 1 && (
+              <span className="text-micro text-ink-soft tabular-nums whitespace-nowrap shrink-0">
+                · {currentIndex + 1}/{playlist.length}
+              </span>
+            )}
           </div>
-          <h1 className="sr-only">Velox Player</h1>
-          <p className="text-caption font-semibold text-ink-soft">
-            Arrastra un video o audio aquí, o presiona O para abrir
-          </p>
-          <p className="mt-2.5 text-micro text-sky-400/90">
-            Space Pausa &nbsp;·&nbsp; Flechas ±5s (Ctrl ±10s · Ctrl+Shift ±60s) &nbsp;·&nbsp; Borde izq: Historial
-          </p>
-        </button>
+        </header>
       )}
 
       {/* Audio Stage */}
@@ -1222,8 +1218,9 @@ export function App() {
           isPlaying={isPlaying}
           title={currentItem.title}
           subtitle={
-            playlist.length > 0 ? `Pista ${currentIndex + 1}/${playlist.length}` : 'Audio'
+            playlist.length > 1 ? `Pista ${currentIndex + 1} de ${playlist.length}` : 'Pista de audio'
           }
+          compressorEnabled={compressorEnabled}
           audioGraph={audioGraphRef.current}
           onClick={handleStagePrimaryClick}
         />
@@ -1231,17 +1228,17 @@ export function App() {
 
       {/* Drag & drop visual highlight */}
       {isDragOver && (
-        <div className="pointer-events-none fixed inset-3 rounded-2xl border-2 border-dashed border-sky-400/80 bg-sky-400/5 z-40" />
+        <div className="pointer-events-none fixed inset-3 rounded-2xl border-2 border-dashed border-sky-400/75 bg-sky-400/5 z-40" />
       )}
 
-      {/* Left-Edge Hint Bar */}
+      {/* Subtle Left-Edge Hint Bar (desktop hover) */}
       {!drawerOpen && (showControls || !hasSource || !hasVideo) && (
         <div
           onMouseEnter={() => {
             handleDrawerEnter();
             setDrawerOpen(true);
           }}
-          className="fixed left-edge-offset top-1/2 -translate-y-edge-center-offset w-1 h-14 rounded-xs bg-sky-400/45 hover:bg-sky-400/90 transition-colors cursor-pointer z-20"
+          className="hidden md:block fixed left-edge-offset top-1/2 -translate-y-edge-center-offset w-1 h-14 rounded-full bg-white/15 hover:bg-sky-400/80 transition-colors cursor-pointer z-20"
         />
       )}
 
@@ -1253,7 +1250,10 @@ export function App() {
           selectedIds={selectedHistoryIds}
           onSelectEntry={openHistoryEntry}
           onToggleSelected={toggleSelectHistoryItem}
+          onSelectRange={selectHistoryRange}
           onToggleSelectAll={toggleSelectAllHistory}
+          onClearSelection={clearHistorySelection}
+          onClose={() => setDrawerOpen(false)}
           onContextMenuItem={(e, entry) =>
             openContextMenuAt(e.clientX, e.clientY, 'history-item', entry.id)
           }
@@ -1294,12 +1294,12 @@ export function App() {
         />
       )}
 
-      {/* OSD Top Pill (solid translucent surface without GPU backdrop blur) */}
+      {/* OSD Top Pill */}
       {osdText && (
         <div
           role="status"
           aria-live="polite"
-          className={`pointer-events-none fixed top-5.5 left-1/2 -translate-x-1/2 w-60 h-8 rounded-lg bg-surface/95 border border-sky-400/75 flex items-center justify-center px-3 text-caption font-semibold text-ink-osd shadow-lg transition-opacity duration-200 z-40 ${
+          className={`pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 max-w-[calc(100vw-32px)] min-w-44 px-4 h-8.5 rounded-full bg-surface/95 border border-border-strong flex items-center justify-center text-caption font-medium text-ink-osd shadow-xl transition-opacity duration-200 z-40 ${
             osdVisible ? 'opacity-100' : 'opacity-0'
           }`}
         >
@@ -1307,207 +1307,31 @@ export function App() {
         </div>
       )}
 
-      {/* Floating Control Bar (solid translucent surface without GPU backdrop blur over video) */}
-      <div
-        onMouseEnter={bumpControlsActivity}
-        onMouseMove={bumpControlsActivity}
-        className={`fixed bottom-4 left-4.5 right-4.5 h-18.5 rounded-xl bg-surface/95 border border-border-bar/85 shadow-2xl px-4 transition-opacity duration-200 z-30 flex flex-col justify-between py-2.5 ${
-          showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
-      >
-        <SeekBar
-          currentTime={currentTime}
-          duration={duration}
-          dragging={draggingSeek}
-          onDragChange={setDraggingSeek}
-          onSeekRatio={handleSeekRatio}
-        />
-
-        {/* Transport & Tool Buttons Row */}
-        <div className="flex items-center justify-between gap-2 h-8.5">
-          {/* Left Cluster */}
-          <div className="flex items-center gap-1 min-w-0">
-            <ControlButton
-              active={drawerOpen}
-              tooltip="Historial (H)"
-              onClick={() => handleAction({ type: 'ToggleHistory' })}
-            >
-              <HistoryIcon />
-            </ControlButton>
-
-            <ControlButton
-              tooltip="Anterior (P)"
-              onClick={() => handleAction({ type: 'PrevTrack' })}
-            >
-              <PrevIcon />
-            </ControlButton>
-
-            <ControlButton
-              active
-              wide
-              tooltip={isPlaying ? 'Pausar (Space)' : 'Reproducir (Space)'}
-              onClick={() => handleAction({ type: 'TogglePlayPause' })}
-            >
-              {isPlaying ? <PauseIcon /> : <PlayIcon />}
-            </ControlButton>
-
-            <ControlButton
-              tooltip="Siguiente (N)"
-              onClick={() => handleAction({ type: 'NextTrack' })}
-            >
-              <NextIcon />
-            </ControlButton>
-
-            <span className="ml-2 font-mono text-caption text-ink-time whitespace-nowrap tabular-nums">
-              {formatDuration(currentTime)} / {formatDuration(duration)}
-            </span>
-          </div>
-
-          {/* Right Cluster */}
-          <div className="flex items-center gap-1 shrink-0">
-            <ControlButton
-              active={muted}
-              tooltip={muted ? 'Activar sonido (M)' : 'Silenciar (M)'}
-              onClick={() => handleAction({ type: 'ToggleMute' })}
-            >
-              <SpeakerIcon muted={muted} volume={volume} />
-            </ControlButton>
-
-            {/* Volume Slider */}
-            <div
-              ref={volBarRef}
-              role="slider"
-              tabIndex={0}
-              aria-label="Volumen"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(volPct)}
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
-                setDraggingVolume(true);
-                volumeAtClientX(e.clientX);
-              }}
-              onPointerMove={(e) => {
-                if (draggingVolume) {
-                  volumeAtClientX(e.clientX);
-                }
-              }}
-              onPointerUp={(e) => {
-                if (draggingVolume) {
-                  setDraggingVolume(false);
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-              }}
-              onPointerLeave={() => setDraggingVolume(false)}
-              className="w-19 h-8.5 mx-1.5 items-center cursor-pointer hidden sm:flex"
-            >
-              <div className="relative w-full h-1 rounded-xs bg-track/90">
-                <div
-                  className="h-full rounded-xs bg-ink-control"
-                  style={{ width: `${volPct}%` }}
-                />
-                <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-vol-thumb rounded-full bg-ink-control"
-                  style={{ left: `${volPct}%` }}
-                />
-              </div>
-            </div>
-
-            <ControlButton
-              active={compressorEnabled}
-              tooltip={
-                compressorEnabled
-                  ? 'Compresor 0 dB: Activo (C)'
-                  : 'Compresor 0 dB: Inactivo (C)'
-              }
-              onClick={() => handleAction({ type: 'ToggleCompressor' })}
-            >
-              <CompressorIcon />
-            </ControlButton>
-
-            <button
-              type="button"
-              onClick={cycleSpeed}
-              aria-label={`Velocidad ${formatSpeed(speed)}`}
-              title="Velocidad ([ / ])"
-              className={`group relative h-8.5 min-w-11.5 px-2 rounded-lg text-caption font-semibold transition-colors flex items-center justify-center ${
-                Math.abs(speed - 1.0) > 0.01
-                  ? 'bg-sky-400/18 hover:bg-sky-400/28 text-sky-400'
-                  : 'hover:bg-white/10 text-ink-btn hover:text-white'
-              }`}
-            >
-              {formatSpeed(speed)}
-              <TooltipLabel text="Velocidad ([ / ])" />
-            </button>
-
-            <ControlButton
-              active={looping}
-              tooltip="Repetir (R)"
-              onClick={() => handleAction({ type: 'ToggleLoop' })}
-            >
-              <LoopIcon />
-            </ControlButton>
-
-            <ControlButton
-              tooltip="Abrir archivo (O)"
-              onClick={() => handleAction({ type: 'OpenFile' })}
-            >
-              <FolderOpenIcon />
-            </ControlButton>
-
-            <ControlButton
-              active={fullscreen}
-              tooltip={fullscreen ? 'Salir de pantalla completa (F)' : 'Pantalla completa (F)'}
-              onClick={() => handleAction({ type: 'ToggleFullscreen' })}
-            >
-              {fullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
-            </ControlButton>
-          </div>
-        </div>
-      </div>
+      <PlayerControlBar
+        hasVideo={hasVideo}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        duration={duration}
+        volume={volume}
+        muted={muted}
+        compressorEnabled={compressorEnabled}
+        speed={speed}
+        looping={looping}
+        fullscreen={fullscreen}
+        drawerOpen={drawerOpen}
+        draggingSeek={draggingSeek}
+        draggingVolume={draggingVolume}
+        showControls={showControls}
+        volBarRef={volBarRef}
+        onActivity={bumpControlsActivity}
+        onDragSeekChange={setDraggingSeek}
+        onDragVolumeChange={setDraggingVolume}
+        onSeekRatio={handleSeekRatio}
+        onVolumeAtClientX={volumeAtClientX}
+        onAction={handleAction}
+        onCycleSpeed={cycleSpeed}
+      />
     </div>
-  );
-}
-
-interface ControlButtonProps {
-  active?: boolean;
-  wide?: boolean;
-  tooltip: string;
-  onClick: () => void;
-  children: ComponentChildren;
-}
-
-function ControlButton({
-  active = false,
-  wide = false,
-  tooltip,
-  onClick,
-  children,
-}: ControlButtonProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={tooltip}
-      className={`group relative h-8.5 ${
-        wide ? 'w-9' : 'w-8'
-      } rounded-lg flex items-center justify-center transition-colors ${
-        active
-          ? 'bg-sky-400/18 hover:bg-sky-400/28 text-sky-400'
-          : 'hover:bg-white/10 text-ink-btn hover:text-white'
-      }`}
-    >
-      {children}
-      <TooltipLabel text={tooltip} />
-    </button>
-  );
-}
-
-function TooltipLabel({ text }: { text: string }) {
-  return (
-    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-8.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-md bg-surface/95 border border-border-strong/90 text-micro font-normal text-ink-primary whitespace-nowrap shadow z-50">
-      {text}
-    </span>
   );
 }
 

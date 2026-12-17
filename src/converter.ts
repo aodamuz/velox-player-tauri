@@ -58,6 +58,55 @@ export function getFormatOption(id: ConversionFormatId): ConversionFormatOption 
   return found;
 }
 
+export interface ConversionFormatGroup {
+  kind: MediaKind;
+  title: string;
+  formats: ConversionFormatOption[];
+}
+
+export function groupConversionFormats(
+  formats: readonly ConversionFormatOption[],
+): ConversionFormatGroup[] {
+  const audioFormats = formats.filter((f) => f.kind === 'audio');
+  const videoFormats = formats.filter((f) => f.kind === 'video');
+  const groups: ConversionFormatGroup[] = [];
+  if (audioFormats.length > 0) {
+    groups.push({ kind: 'audio', title: 'Audio', formats: audioFormats });
+  }
+  if (videoFormats.length > 0) {
+    groups.push({ kind: 'video', title: 'Video', formats: videoFormats });
+  }
+  return groups;
+}
+
+export interface ContextMenuLabels {
+  headerLabel: string;
+  convertLabel: string;
+}
+
+export function getContextMenuLabels(target: ResolvedContextTarget): ContextMenuLabels {
+  const count = target.items.length;
+
+  if ((target.mode === 'current' || target.mode === 'history-item') && target.items[0]) {
+    return {
+      headerLabel: target.items[0].title,
+      convertLabel: target.mode === 'current' ? 'Convertir actual a' : 'Convertir a',
+    };
+  }
+
+  if (target.mode === 'selected-history') {
+    return {
+      headerLabel: `${count} seleccionados`,
+      convertLabel: `Convertir seleccionados (${count})`,
+    };
+  }
+
+  return {
+    headerLabel: count > 0 ? `Historial completo (${count})` : 'Historial vacío',
+    convertLabel: count > 0 ? `Convertir historial (${count})` : 'Convertir historial',
+  };
+}
+
 /**
  * Returns only formats valid for the given target item(s):
  * - Audio-only sources only offer audio formats (MP3, WAV, FLAC, AAC, OGG, OPUS).

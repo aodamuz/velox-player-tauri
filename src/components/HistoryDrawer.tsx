@@ -1,6 +1,8 @@
 import type { TargetedMouseEvent } from 'preact';
-import veloxIcon from '../assets/icon.webp';
+import { useRef } from 'preact/hooks';
+import veloxIcon from '../assets/logo.webp';
 import type { HistoryEntry } from '../storage';
+import { CheckIcon, CloseIcon, FilmIcon, MoreVerticalIcon, MusicNoteIcon } from './Icons';
 
 interface HistoryDrawerProps {
   history: HistoryEntry[];
@@ -8,7 +10,10 @@ interface HistoryDrawerProps {
   selectedIds: Set<string>;
   onSelectEntry: (entry: HistoryEntry) => void;
   onToggleSelected: (id: string) => void;
+  onSelectRange: (ids: string[]) => void;
   onToggleSelectAll: () => void;
+  onClearSelection: () => void;
+  onClose: () => void;
   onContextMenuItem: (e: TargetedMouseEvent<HTMLElement>, entry: HistoryEntry) => void;
   onContextMenuDrawer: (e: TargetedMouseEvent<HTMLElement>) => void;
   onMouseEnter: () => void;
@@ -21,14 +26,40 @@ export function HistoryDrawer({
   selectedIds,
   onSelectEntry,
   onToggleSelected,
+  onSelectRange,
   onToggleSelectAll,
+  onClearSelection,
+  onClose,
   onContextMenuItem,
   onContextMenuDrawer,
   onMouseEnter,
   onMouseLeave,
 }: HistoryDrawerProps) {
+  const anchorIdRef = useRef<string | null>(null);
   const selectedCount = history.filter((h) => selectedIds.has(h.id)).length;
   const allSelected = history.length > 0 && selectedCount === history.length;
+
+  const handleRowClick = (e: TargetedMouseEvent<HTMLButtonElement>, entry: HistoryEntry, idx: number) => {
+    if (e.shiftKey && anchorIdRef.current) {
+      e.preventDefault();
+      const anchorIdx = history.findIndex((item) => item.id === anchorIdRef.current);
+      if (anchorIdx !== -1) {
+        const start = Math.min(anchorIdx, idx);
+        const end = Math.max(anchorIdx, idx);
+        onSelectRange(history.slice(start, end + 1).map((item) => item.id));
+        return;
+      }
+    }
+
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      e.preventDefault();
+      anchorIdRef.current = entry.id;
+      onToggleSelected(entry.id);
+      return;
+    }
+
+    onSelectEntry(entry);
+  };
 
   return (
     <aside
@@ -41,90 +72,180 @@ export function HistoryDrawer({
         e.stopPropagation();
         onContextMenuDrawer(e);
       }}
-      className="fixed left-3.5 top-3.5 bottom-25.5 w-77.5 max-w-drawer-max rounded-xl bg-drawer/95 border border-border-strong/90 shadow-2xl flex flex-col z-30"
+      className="fixed left-3.5 top-3.5 bottom-24 w-84 max-w-drawer-max rounded-2xl bg-drawer/98 border border-border-strong shadow-2xl flex flex-col z-30"
     >
-      <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-2.5 border-b border-border-subtle/70">
-        <span className="flex items-center gap-2 text-label font-semibold text-ink-primary whitespace-nowrap">
+      <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-border-subtle">
+        <div className="flex items-center gap-2.5 min-w-0">
           <img
             src={veloxIcon}
             alt=""
+            width={20}
+            height={20}
             aria-hidden="true"
             draggable={false}
-            className="size-4.5 object-contain shrink-0"
+            className="size-5 object-contain shrink-0"
           />
-          Historial reciente
-        </span>
-        <div className="flex items-center gap-2 shrink-0">
-          {history.length > 0 && (
+          <span className="text-label font-semibold text-ink-primary truncate">
+            Historial reciente
+          </span>
+          <span className="text-micro text-ink-subtle tabular-nums whitespace-nowrap">
+            {selectedCount > 0 ? `${selectedCount}/${history.length}` : history.length}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {history.length > 0 && !allSelected && (
             <button
               type="button"
               onClick={onToggleSelectAll}
-              className="text-micro font-semibold text-sky-400 hover:text-sky-300 transition-colors whitespace-nowrap"
+              className="px-2 py-1 rounded-md text-micro font-medium text-sky-400 hover:bg-white/8 hover:text-sky-300 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
-              {allSelected ? 'Limpiar' : selectedCount > 0 ? `Todos (${selectedCount})` : 'Seleccionar'}
+              Todos
             </button>
           )}
-          <span className="text-micro text-ink-subtle tabular-nums whitespace-nowrap">
-            {history.length}
-          </span>
+          {selectedCount > 0 && (
+            <button
+              type="button"
+              onClick={onClearSelection}
+              className="px-2 py-1 rounded-md text-micro font-medium text-ink-soft hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              Limpiar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar historial"
+            className="size-7 rounded-lg flex items-center justify-center text-ink-soft hover:text-white hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          >
+            <CloseIcon className="size-4" />
+          </button>
         </div>
       </div>
 
       <div
         role="list"
-        className="flex-1 overflow-y-auto velox-scroll px-2.5 py-1.5 space-y-1"
+        className="flex-1 overflow-y-auto velox-scroll px-2.5 py-2 space-y-1.5"
       >
         {history.length === 0 ? (
-          <div className="pt-8 text-center text-caption font-semibold text-ink-subtle">
-            Aún no has reproducido archivos
+          <div className="px-4 py-12 text-center">
+            <p className="text-caption font-medium text-ink-soft">
+              Aún no hay archivos recientes
+            </p>
+            <p className="mt-1.5 text-micro text-ink-subtle">
+              Abre o arrastra un video o audio para verlo aquí.
+            </p>
           </div>
         ) : (
-          history.map((entry) => {
+          history.map((entry, idx) => {
             const isCurrent = currentItemId === entry.id;
-            const isChecked = selectedIds.has(entry.id);
+            const isSelected = selectedIds.has(entry.id);
             return (
               <div
                 key={entry.id}
                 role="listitem"
                 data-history-item-id={entry.id}
+                data-selected={isSelected ? 'true' : 'false'}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  anchorIdRef.current = entry.id;
                   onContextMenuItem(e, entry);
                 }}
-                className={`flex items-center gap-2 rounded-lg px-2 py-drawer-item transition-colors ${
-                  isCurrent
-                    ? 'bg-sky-400/18 text-sky-400'
-                    : isChecked
-                      ? 'bg-sky-400/10 text-ink-item'
-                      : 'hover:bg-white/8 text-ink-item'
+                className={`group relative overflow-hidden flex items-center gap-2 rounded-xl px-2.5 py-2 border transition-colors ${
+                  isSelected
+                    ? 'bg-sky-400/16 border-sky-400/65 text-white shadow-[0_0_0_1px_rgba(56,189,248,0.2)]'
+                    : isCurrent
+                      ? 'bg-white/8 border-white/15 text-ink-bright'
+                      : 'border-transparent hover:bg-white/6 hover:border-border-subtle text-ink-item'
                 }`}
               >
-                <input
-                  type="checkbox"
-                  checked={isChecked}
-                  aria-label={`Seleccionar ${entry.title}`}
-                  onChange={() => onToggleSelected(entry.id)}
-                  onClick={(e) => e.stopPropagation()}
-                  className="size-4 rounded border border-border-strong accent-sky-400 cursor-pointer shrink-0"
-                />
+                {isSelected && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-sky-400"
+                  />
+                )}
+
                 <button
                   type="button"
-                  onClick={() => onSelectEntry(entry)}
-                  className="min-w-0 flex-1 text-left cursor-pointer"
+                  onClick={(e) => handleRowClick(e, entry, idx)}
+                  aria-label={isSelected ? `${entry.title} (seleccionado)` : entry.title}
+                  className="min-w-0 flex-1 flex items-center gap-2.5 text-left cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 >
-                  <div className="truncate text-label font-semibold leading-drawer-title">
-                    {entry.title}
-                  </div>
-                  <div className="truncate text-tiny text-ink-secondary leading-4">
-                    {entry.subtitle}
-                  </div>
+                  <span
+                    className={`size-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                      isSelected
+                        ? 'bg-sky-400 text-zinc-950 shadow-sm'
+                        : isCurrent
+                          ? 'bg-sky-400/20 text-sky-300'
+                          : 'bg-white/6 text-ink-soft group-hover:text-ink-primary'
+                    }`}
+                  >
+                    {isSelected ? (
+                      <CheckIcon className="size-4" />
+                    ) : entry.isAudio ? (
+                      <MusicNoteIcon className="size-4" />
+                    ) : (
+                      <FilmIcon className="size-4" />
+                    )}
+                  </span>
+
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block truncate text-label leading-drawer-title ${
+                        isSelected
+                          ? 'font-semibold text-white'
+                          : isCurrent
+                            ? 'font-medium text-sky-300'
+                            : 'font-medium text-ink-item'
+                      }`}
+                    >
+                      {entry.title}
+                    </span>
+                    <span
+                      className={`block truncate text-tiny leading-4 ${
+                        isSelected ? 'text-sky-200/80' : 'text-ink-secondary'
+                      }`}
+                    >
+                      {entry.subtitle}
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={`Acciones para ${entry.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    anchorIdRef.current = entry.id;
+                    onContextMenuItem(e, entry);
+                  }}
+                  className={`size-7 rounded-lg flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    isSelected
+                      ? 'text-sky-200 hover:text-white hover:bg-sky-400/25'
+                      : 'text-ink-subtle hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <MoreVerticalIcon className="size-4" />
                 </button>
               </div>
             );
           })
         )}
       </div>
+
+      {history.length > 0 && (
+        <div className="px-4 py-2 border-t border-border-subtle flex items-center justify-between gap-2 text-tiny text-ink-subtle">
+          <span className="truncate">
+            {selectedCount > 0
+              ? `${selectedCount} ${selectedCount === 1 ? 'archivo seleccionado' : 'archivos seleccionados'}`
+              : 'Ctrl / Shift + clic para elegir'}
+          </span>
+          <span className="whitespace-nowrap shrink-0">Menú ⋮</span>
+        </div>
+      )}
     </aside>
   );
 }
+

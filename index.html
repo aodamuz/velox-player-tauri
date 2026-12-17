@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#08090d" />
     <title>Velox Player</title>
     <meta
       name="description"
@@ -13,11 +15,17 @@
       property="og:description"
       content="Ultra-fast, minimal audio & video player with transparent 0 dB broadband audio compressor, left-edge history drawer, and full keyboard shortcuts."
     />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    />
     <link rel="icon" type="image/webp" href="%BASE_URL%icon.webp" />
     <link rel="icon" type="image/png" sizes="256x256" href="%BASE_URL%favicon.png" />
     <link rel="apple-touch-icon" href="%BASE_URL%icon.png" />
   </head>
-  <body class="bg-canvas text-slate-100 antialiased selection:bg-sky-400/30 overflow-hidden">
+  <body class="bg-canvas text-ink-primary antialiased selection:bg-sky-400/25 overflow-hidden">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
