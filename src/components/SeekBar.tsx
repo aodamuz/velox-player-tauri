@@ -106,26 +106,32 @@ export function SeekBar({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onKeyDown={handleKeyDown}
-      onPointerLeave={() => {
+      onPointerCancel={() => {
         rectRef.current = null;
         updateTooltip(null);
         onDragChange(false);
+      }}
+      onKeyDown={handleKeyDown}
+      onPointerLeave={() => {
+        if (!dragging) {
+          rectRef.current = null;
+          updateTooltip(null);
+        }
       }}
       className="relative h-5 flex items-center touch-none cursor-pointer group rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
     >
       <div
         ref={tooltipRef}
-        className="pointer-events-none opacity-0 transition-opacity duration-100 absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-surface border border-border-strong font-mono text-micro font-medium text-ink-primary whitespace-nowrap tabular-nums shadow-lg"
+        className="pointer-events-none opacity-0 transition-opacity duration-75 absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-surface border border-border-strong font-mono text-micro font-medium text-ink-primary whitespace-nowrap tabular-nums shadow-lg"
       />
 
-      <div className="relative w-full h-1 group-hover:h-1.5 transition-[height] duration-150 rounded-full bg-white/15">
+      <div className="relative w-full h-1 group-hover:h-1.5 rounded-full bg-white/15">
         <div
           className="h-full rounded-full bg-sky-400"
           style={{ width: `${progressPct}%` }}
         />
         <div
-          className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-3 rounded-full bg-white shadow-md transition-transform duration-150 ${
+          className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-3 rounded-full bg-white shadow-md transition-transform duration-75 ${
             dragging ? 'scale-125' : 'scale-75 opacity-85 group-hover:scale-100 group-hover:opacity-100'
           }`}
           style={{ left: `${progressPct}%` }}

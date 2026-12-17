@@ -4,11 +4,12 @@ import {
   createIdlePlaybackSnapshot,
   getNextPlaylistIndexOnEnd,
   resolveHistoryEntryPath,
+  shouldShowHistoryButton,
   shouldUseTransparentWebview,
 } from './playerState';
 import { isSupportedMediaPath, naturalCompare } from './playlist';
 import { formatDuration, mapKeyDown } from './shortcuts';
-import { loadPersistedState, savePersistedState } from './storage';
+import { defaultState, loadPersistedState, savePersistedState } from './storage';
 
 test('createIdlePlaybackSnapshot resets playback to clean non-paused idle state', () => {
   const snap = createIdlePlaybackSnapshot();
@@ -113,6 +114,20 @@ test('web mode clears history across reloads while preserving audio preferences'
       false,
     );
     assert.deepEqual(loadPersistedState(true).history, []);
+
+    // Default state leaves leveler/compressor inactive
+    assert.equal(defaultState().compressorEnabled, false);
+
+    // Legacy state without audioDefaultVersion resets compressorEnabled to false while keeping other prefs
+    store.set(
+      'velox_player_state_v1',
+      JSON.stringify({ volume: 0.5, muted: true, compressorEnabled: true, history: [sampleEntry] }),
+    );
+    const migrated = loadPersistedState(true);
+    assert.equal(migrated.compressorEnabled, false);
+    assert.equal(migrated.volume, 0.5);
+    assert.equal(migrated.muted, true);
+    assert.equal(migrated.history.length, 1);
   } finally {
     if (prevStorage === undefined) {
       delete (globalThis as { localStorage?: Storage }).localStorage;
@@ -121,3 +136,55 @@ test('web mode clears history across reloads while preserving audio preferences'
     }
   }
 });
+
+test('shouldShowHistoryButton enables button on touch, non-hover, or narrow mobile screens', () => {
+  assert.equal(
+    shouldShowHistoryButton({
+      hasFineHoverPointer: true,
+      isNarrowViewport: false,
+      lastPointerType: null,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowHistoryButton({
+      hasFineHoverPointer: true,
+      isNarrowViewport: false,
+      lastPointerType: 'mouse',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowHistoryButton({
+      hasFineHoverPointer: false,
+      isNarrowViewport: false,
+      lastPointerType: null,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldShowHistoryButton({
+      hasFineHoverPointer: true,
+      isNarrowViewport: true,
+      lastPointerType: 'mouse',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldShowHistoryButton({
+      hasFineHoverPointer: true,
+      isNarrowViewport: false,
+      lastPointerType: 'touch',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldShowHistoryButton({
+      hasFineHoverPointer: true,
+      isNarrowViewport: false,
+      lastPointerType: 'pen',
+    }),
+    true,
+  );
+});
+

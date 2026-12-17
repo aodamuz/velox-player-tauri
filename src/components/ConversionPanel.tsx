@@ -48,7 +48,7 @@ export function ConversionPanel({
       aria-label="Progreso de conversión FFmpeg"
       aria-live="polite"
       onContextMenu={(e) => e.stopPropagation()}
-      className="fixed top-4 right-4 z-40 w-84 max-w-[calc(100vw-32px)] rounded-2xl bg-surface/98 border border-border-strong shadow-2xl p-4 text-ink-primary"
+      className="fixed top-4 right-4 z-40 w-84 max-w-[calc(100vw-32px)] rounded-2xl bg-surface/96 border border-border-strong shadow-2xl p-4 text-ink-primary"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">

@@ -2,10 +2,6 @@ import gsap from 'gsap';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
   AudioAnalysisSnapshot,
   createAudioAnalysisSnapshot,
@@ -38,7 +34,7 @@ export interface AudioStageOptions {
 
 const BAND_COUNT = 64;
 const WAVE_COUNT = 128;
-const PARTICLE_COUNT = 860;
+const PARTICLE_COUNT = 520;
 const CRYSTAL_COUNT = 48;
 const PILLAR_COUNT = 12;
 const WAVE_RING_COUNT = 5;
@@ -78,8 +74,6 @@ export class AudioStage3D {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private composer: EffectComposer | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
 
   private rootGroup: THREE.Group;
@@ -201,16 +195,17 @@ export class AudioStage3D {
 
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
-    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
       alpha: false,
+      stencil: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.renderer.domElement.style.display = 'block';
@@ -235,7 +230,7 @@ export class AudioStage3D {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.055;
+    this.controls.dampingFactor = 0.14;
     this.controls.enableZoom = false; // Keep wheel controlling volume in App.tsx
     this.controls.enablePan = false;
     this.controls.minPolarAngle = 0.2;
@@ -284,7 +279,7 @@ export class AudioStage3D {
     this.orbitalGroup = new THREE.Group();
     this.rootGroup.add(this.orbitalGroup);
 
-    const coreGeo = new THREE.IcosahedronGeometry(0.92, 5);
+    const coreGeo = new THREE.IcosahedronGeometry(0.92, 4);
     const { material: coreMat, uniforms: coreUniforms } = createHarmonicCoreMaterial(
       palette,
       'velox-core-orb-v2',
@@ -328,7 +323,7 @@ export class AudioStage3D {
     this.vortexGroup.visible = this.currentMode === 'vortex';
     this.rootGroup.add(this.vortexGroup);
 
-    const vortexGeo = new THREE.TorusKnotGeometry(0.88, 0.25, 160, 28, 2, 3);
+    const vortexGeo = new THREE.TorusKnotGeometry(0.88, 0.25, 120, 20, 2, 3);
     const { material: vortexMat, uniforms: vortexUniforms } = createHarmonicCoreMaterial(
       palette,
       'velox-vortex-knot-v2',
@@ -504,7 +499,7 @@ export class AudioStage3D {
     }
 
     // --- 9. ACOUSTIC FLOOR & VOLUMETRIC PARTICLES ---
-    const floorGeo = new THREE.PlaneGeometry(36, 36, 84, 84);
+    const floorGeo = new THREE.PlaneGeometry(36, 36, 48, 48);
     this.floorMaterial = createAcousticFloorMaterial(palette);
     this.floorMesh = new THREE.Mesh(floorGeo, this.floorMaterial);
     this.floorMesh.rotation.x = -Math.PI / 2;
@@ -533,22 +528,6 @@ export class AudioStage3D {
     this.scene.add(this.particles);
 
     if (!this.isSoftwareGl) {
-      const composer = new EffectComposer(this.renderer);
-      composer.setPixelRatio(pixelRatio);
-      composer.setSize(width, height);
-      composer.addPass(new RenderPass(this.scene, this.camera));
-
-      const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
-        0.24,
-        0.32,
-        0.88,
-      );
-      composer.addPass(bloomPass);
-      composer.addPass(new OutputPass());
-      this.composer = composer;
-      this.bloomPass = bloomPass;
-
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -678,13 +657,13 @@ export class AudioStage3D {
     this.waveRingsGroup.visible = true;
 
     this.gsapCtx.add(() => {
-      const dur = this.reducedMotion ? 0.05 : 0.95;
+      const dur = this.reducedMotion ? 0.02 : 0.24;
       this.activeCameraTween = gsap.to(this.camera.position, {
         x: targetPos.x,
         y: targetPos.y,
         z: targetPos.z,
         duration: dur,
-        ease: 'power3.inOut',
+        ease: 'power3.out',
         onComplete: () => {
           this.activeCameraTween = null;
         },
@@ -694,7 +673,7 @@ export class AudioStage3D {
         y: targetLook.y,
         z: targetLook.z,
         duration: dur,
-        ease: 'power3.inOut',
+        ease: 'power3.out',
       });
       gsap.to(this.animState, {
         orbitalBlend: mode === 'orbital' ? 1 : 0,
@@ -703,7 +682,7 @@ export class AudioStage3D {
         crystalBlend: mode === 'crystal' ? 1 : 0,
         waveBlend: mode === 'wave' ? 1 : 0,
         duration: dur,
-        ease: 'power3.inOut',
+        ease: 'power3.out',
         onComplete: () => {
           this.orbitalGroup.visible = this.animState.orbitalBlend > 0.01;
           this.vortexGroup.visible = this.animState.vortexBlend > 0.01;
@@ -719,7 +698,7 @@ export class AudioStage3D {
     if (this.currentPalette === paletteId) return;
     this.currentPalette = paletteId;
     const pal = VISUALIZER_PALETTES[paletteId];
-    const dur = this.reducedMotion ? 0.05 : 0.6;
+    const dur = this.reducedMotion ? 0.02 : 0.2;
     this.paletteAnimating = true;
     this.wakeLoop();
 
@@ -773,16 +752,8 @@ export class AudioStage3D {
   }
 
   public triggerTrackEntrance(): void {
+    this.animState.entranceScale = 1;
     this.wakeLoop();
-    if (this.reducedMotion) return;
-    this.gsapCtx.add(() => {
-      this.animState.entranceScale = 0.78;
-      gsap.to(this.animState, {
-        entranceScale: 1,
-        duration: 0.85,
-        ease: 'elastic.out(1, 0.72)',
-      });
-    });
   }
 
   private spawnShockwave(strength: number): void {
@@ -798,12 +769,12 @@ export class AudioStage3D {
         x: 5.5 + strength * 2.8,
         y: 1,
         z: 5.5 + strength * 2.8,
-        duration: 1.05,
+        duration: 0.5,
         ease: 'power2.out',
       });
       gsap.to(slot.material, {
         opacity: 0,
-        duration: 1.05,
+        duration: 0.5,
         ease: 'power2.out',
         onComplete: () => {
           slot.active = false;
@@ -817,7 +788,7 @@ export class AudioStage3D {
     if (this.disposed) return;
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
-    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -826,13 +797,6 @@ export class AudioStage3D {
     this.renderer.setSize(width, height);
     this.particleMaterial.uniforms.uPixelRatio.value = pixelRatio;
 
-    if (this.composer) {
-      this.composer.setPixelRatio(pixelRatio);
-      this.composer.setSize(width, height);
-    }
-    if (this.bloomPass) {
-      this.bloomPass.resolution.set(width, height);
-    }
     this.wakeLoop();
   }
 
@@ -946,7 +910,7 @@ export class AudioStage3D {
     const soundActive = this.isPlaying && this.snapshot.hasLiveSignal;
     const s = this.animState;
     const actTarget = soundActive ? 1 : 0;
-    const actRate = soundActive ? 18 : 7.5;
+    const actRate = soundActive ? 75 : 14;
     s.activity += (actTarget - s.activity) * (1 - Math.exp(-actRate * delta));
     if (!soundActive && s.activity < 0.002) {
       s.activity = 0;
@@ -960,8 +924,8 @@ export class AudioStage3D {
     const rmsIn = Math.min(1.8, this.snapshot.rms * gain);
     const transIn = Math.min(1.8, this.snapshot.transient * gain);
 
-    const dampAttack = 1 - Math.exp(-24 * delta);
-    const dampRelease = 1 - Math.exp(-11 * delta);
+    const dampAttack = 1 - Math.exp(-95 * delta);
+    const dampRelease = 1 - Math.exp(-18 * delta);
     s.bassSmooth += (bassIn - s.bassSmooth) * (bassIn > s.bassSmooth ? dampAttack : dampRelease);
     s.midSmooth += (midIn - s.midSmooth) * (midIn > s.midSmooth ? dampAttack : dampRelease);
     s.trebleSmooth += (trebleIn - s.trebleSmooth) * (trebleIn > s.trebleSmooth ? dampAttack : dampRelease);
@@ -988,7 +952,7 @@ export class AudioStage3D {
 
     // 3. Dynamic FOV punch on strong bass/transients (never fights user drag)
     const targetFov = 46 + (s.bassSmooth * 2.4 + s.transientSmooth * 3.0) * s.activity;
-    s.fovSmooth += (targetFov - s.fovSmooth) * (1 - Math.exp(-14 * delta));
+    s.fovSmooth += (targetFov - s.fovSmooth) * (1 - Math.exp(-32 * delta));
     if (Math.abs(this.camera.fov - s.fovSmooth) > 0.02) {
       this.camera.fov = s.fovSmooth;
       this.camera.updateProjectionMatrix();
@@ -996,11 +960,7 @@ export class AudioStage3D {
 
     this.rootGroup.scale.setScalar(s.entranceScale);
     this.corePointLight.intensity =
-      0.65 + Math.min(2.1, (s.bassSmooth * 1.05 + s.transientSmooth * 0.85) * s.activity);
-    if (this.bloomPass) {
-      this.bloomPass.strength =
-        0.16 + Math.min(0.24, (s.bassSmooth * 0.11 + s.transientSmooth * 0.13) * s.activity);
-    }
+      0.75 + Math.min(2.2, (s.bassSmooth * 1.15 + s.transientSmooth * 0.95) * s.activity);
 
     // 4. Update Orbital Core Assembly (still when s.activity == 0)
     const rotGate = s.activity * motionMult;
@@ -1088,14 +1048,18 @@ export class AudioStage3D {
         _dummy.updateMatrix();
         this.crystalShards.setMatrixAt(i, _dummy.matrix);
 
-        _colorOut.copy(pal.secondary).lerp(pal.primary, i / (CRYSTAL_COUNT - 1));
-        if (bandVal > 0.55) {
-          _colorOut.lerp(pal.accent, Math.min(0.4, (bandVal - 0.55) * 0.65));
+        if (soundActive || this.paletteAnimating) {
+          _colorOut.copy(pal.secondary).lerp(pal.primary, i / (CRYSTAL_COUNT - 1));
+          if (bandVal > 0.55) {
+            _colorOut.lerp(pal.accent, Math.min(0.4, (bandVal - 0.55) * 0.65));
+          }
+          this.crystalShards.setColorAt(i, _colorOut);
         }
-        this.crystalShards.setColorAt(i, _colorOut);
       }
       this.crystalShards.instanceMatrix.needsUpdate = true;
-      if (this.crystalShards.instanceColor) this.crystalShards.instanceColor.needsUpdate = true;
+      if ((soundActive || this.paletteAnimating) && this.crystalShards.instanceColor) {
+        this.crystalShards.instanceColor.needsUpdate = true;
+      }
     }
 
     // 7. Update Spectrum Cathedral Pillars
@@ -1113,11 +1077,15 @@ export class AudioStage3D {
         _dummy.updateMatrix();
         this.cathedralPillars.setMatrixAt(i, _dummy.matrix);
 
-        _colorOut.copy(pal.secondary).lerp(pal.primary, Math.min(1, bandVal));
-        this.cathedralPillars.setColorAt(i, _colorOut);
+        if (soundActive || this.paletteAnimating) {
+          _colorOut.copy(pal.secondary).lerp(pal.primary, Math.min(1, bandVal));
+          this.cathedralPillars.setColorAt(i, _colorOut);
+        }
       }
       this.cathedralPillars.instanceMatrix.needsUpdate = true;
-      if (this.cathedralPillars.instanceColor) this.cathedralPillars.instanceColor.needsUpdate = true;
+      if ((soundActive || this.paletteAnimating) && this.cathedralPillars.instanceColor) {
+        this.cathedralPillars.instanceColor.needsUpdate = true;
+      }
     }
 
     // 8. Update 64-Band Morphing Spectrum Bars (Radial Crown <-> Cathedral Wall <-> Vortex Helix)
@@ -1129,7 +1097,7 @@ export class AudioStage3D {
     for (let i = 0; i < BAND_COUNT; i++) {
       const target = Math.min(1.45, this.snapshot.bands[i] * gain) * s.activity;
       const prev = this.smoothedBands[i];
-      const rate = target > prev ? 28 : 11;
+      const rate = target > prev ? 110 : 20;
       const next = prev + (target - prev) * (1 - Math.exp(-rate * delta));
       this.smoothedBands[i] = next;
 
@@ -1275,13 +1243,9 @@ export class AudioStage3D {
     this.particleMaterial.uniforms.uRms.value = s.rmsSmooth;
     this.particleMaterial.uniforms.uActivity.value = s.activity;
 
-    // 12. OrbitControls + Render
+    // 12. OrbitControls + Direct Render (zero post-processing latency)
     const controlsMoved = this.controls.update();
-    if (this.composer) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    this.renderer.render(this.scene, this.camera);
 
     const keepRunning =
       this.isPlaying ||
@@ -1320,7 +1284,6 @@ export class AudioStage3D {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestoredBound);
 
     this.controls.dispose();
-    this.composer?.dispose();
     this.envRT?.dispose();
 
     this.scene.traverse((obj) => {

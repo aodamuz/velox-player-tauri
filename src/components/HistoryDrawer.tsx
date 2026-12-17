@@ -1,17 +1,21 @@
 import type { TargetedMouseEvent } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import type { HistoryEntry } from '../storage';
-import { CheckIcon, CloseIcon, FilmIcon, MoreVerticalIcon, MusicNoteIcon } from './Icons';
+import { CheckIcon, CloseIcon, FilmIcon, MoreVerticalIcon, MusicNoteIcon, TrashIcon } from './Icons';
 
 interface HistoryDrawerProps {
   history: HistoryEntry[];
   currentItemId: string | null;
   selectedIds: Set<string>;
+  hasBottomBar: boolean;
+  usingMouse?: boolean;
   onSelectEntry: (entry: HistoryEntry) => void;
   onToggleSelected: (id: string) => void;
   onSelectRange: (ids: string[]) => void;
   onToggleSelectAll: () => void;
   onClearSelection: () => void;
+  onDeleteSelected: () => void;
+  onClearHistory: () => void;
   onClose: () => void;
   onContextMenuItem: (e: TargetedMouseEvent<HTMLElement>, entry: HistoryEntry) => void;
   onContextMenuDrawer: (e: TargetedMouseEvent<HTMLElement>) => void;
@@ -23,11 +27,15 @@ export function HistoryDrawer({
   history,
   currentItemId,
   selectedIds,
+  hasBottomBar,
+  usingMouse = true,
   onSelectEntry,
   onToggleSelected,
   onSelectRange,
   onToggleSelectAll,
   onClearSelection,
+  onDeleteSelected,
+  onClearHistory,
   onClose,
   onContextMenuItem,
   onContextMenuDrawer,
@@ -81,7 +89,11 @@ export function HistoryDrawer({
         e.stopPropagation();
         onContextMenuDrawer(e);
       }}
-      className="fixed left-3.5 top-[max(0.875rem,env(safe-area-inset-top))] bottom-[max(6rem,calc(env(safe-area-inset-bottom)+5.25rem))] w-84 max-w-drawer-max rounded-2xl bg-drawer/98 border border-border-strong shadow-2xl flex flex-col z-30"
+      className={`fixed left-3.5 top-[max(0.875rem,env(safe-area-inset-top))] ${
+        hasBottomBar
+          ? 'bottom-[max(6.25rem,calc(env(safe-area-inset-bottom)+5.5rem))]'
+          : 'bottom-[max(0.875rem,env(safe-area-inset-bottom))]'
+      } w-84 max-w-drawer-max rounded-2xl bg-drawer/96 border border-border-strong shadow-2xl flex flex-col z-30`}
     >
       <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-border-subtle">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -108,18 +120,9 @@ export function HistoryDrawer({
             <button
               type="button"
               onClick={onToggleSelectAll}
-              className="px-2 py-1 rounded-md text-micro font-medium text-sky-400 hover:bg-white/8 hover:text-sky-300 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              className="px-2 py-1 rounded-md text-micro font-medium text-sky-400 hover:bg-white/8 hover:text-sky-300 transition-colors duration-75 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
               Todos
-            </button>
-          )}
-          {selectedCount > 0 && (
-            <button
-              type="button"
-              onClick={onClearSelection}
-              className="px-2 py-1 rounded-md text-micro font-medium text-ink-soft hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              Limpiar
             </button>
           )}
           <button
@@ -165,18 +168,12 @@ export function HistoryDrawer({
                 }}
                 className={`group relative overflow-hidden flex items-center gap-2 rounded-xl px-2.5 py-2 border transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_56px] ${
                   isSelected
-                    ? 'bg-sky-400/16 border-sky-400/65 text-white shadow-[0_0_0_1px_rgba(56,189,248,0.2)]'
+                    ? 'bg-sky-400/15 border-sky-400/65 text-white'
                     : isCurrent
-                      ? 'bg-white/8 border-white/15 text-ink-bright'
-                      : 'border-transparent hover:bg-white/6 hover:border-border-subtle text-ink-item'
+                      ? 'bg-white/[0.08] border-white/15 text-ink-bright'
+                      : 'border-transparent hover:bg-white/[0.06] hover:border-border-subtle text-ink-item'
                 }`}
               >
-                {isSelected && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-sky-400"
-                  />
-                )}
 
                 <button
                   type="button"
@@ -247,13 +244,45 @@ export function HistoryDrawer({
       </div>
 
       {history.length > 0 && (
-        <div className="px-4 py-2 border-t border-border-subtle flex items-center justify-between gap-2 text-tiny text-ink-subtle">
-          <span className="truncate">
-            {selectedCount > 0
-              ? `${selectedCount} ${selectedCount === 1 ? 'archivo seleccionado' : 'archivos seleccionados'}`
-              : 'Ctrl / Shift + clic para elegir'}
-          </span>
-          <span className="whitespace-nowrap shrink-0">Menú ⋮</span>
+        <div className="px-3 py-2.5 border-t border-border-subtle flex items-center justify-between gap-2">
+          {selectedCount > 0 ? (
+            <>
+              <button
+                type="button"
+                onClick={onClearSelection}
+                aria-label="Deseleccionar archivos"
+                className="min-h-8.5 px-2.5 py-1.5 rounded-lg text-micro font-medium text-ink-soft hover:text-white hover:bg-white/8 transition-colors duration-75 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                Deseleccionar
+              </button>
+              <button
+                type="button"
+                onClick={onDeleteSelected}
+                aria-label={`Eliminar ${selectedCount} ${
+                  selectedCount === 1 ? 'archivo seleccionado' : 'archivos seleccionados'
+                } del historial`}
+                className="inline-flex items-center gap-1.5 min-h-8.5 px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-400/30 text-micro font-semibold text-rose-300 hover:bg-rose-500/25 hover:text-rose-200 transition-colors duration-75 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+              >
+                <TrashIcon className="size-3.5" />
+                <span>Eliminar ({selectedCount})</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="truncate text-tiny text-ink-subtle pl-1">
+                {usingMouse ? 'Ctrl / Shift + clic' : 'Toca ⋮ para opciones'}
+              </span>
+              <button
+                type="button"
+                onClick={onClearHistory}
+                aria-label="Limpiar todo el historial"
+                className="inline-flex items-center gap-1.5 min-h-8.5 px-2.5 py-1.5 rounded-lg text-micro font-medium text-ink-soft hover:text-rose-300 hover:bg-rose-500/12 transition-colors duration-75 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+              >
+                <TrashIcon className="size-3.5" />
+                <span>Limpiar historial</span>
+              </button>
+            </>
+          )}
         </div>
       )}
     </aside>

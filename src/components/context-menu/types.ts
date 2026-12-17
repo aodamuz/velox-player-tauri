@@ -26,6 +26,8 @@ export interface ContextMenuProps {
   onPlayHistoryItem: (id: string) => void;
   onToggleSelectHistoryItem: (id: string) => void;
   onRemoveHistoryItem: (id: string) => void;
+  onRemoveSelectedHistory: () => void;
+  onClearHistory: () => void;
   onClearSelection: () => void;
   onConvert: (items: ConvertSourceRef[], format: ConversionFormatId) => void;
   onSelectVisualizerMode: (mode: VisualizerMode) => void;

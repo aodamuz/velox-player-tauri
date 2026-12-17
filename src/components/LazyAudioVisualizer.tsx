@@ -13,6 +13,7 @@ export interface LazyAudioVisualizerProps {
   palette: PaletteId;
   sensitivity: SensitivityId;
   titleVisible: boolean;
+  reserveTopRight?: boolean;
   onClick: () => void;
 }
 
@@ -20,6 +21,12 @@ type AudioVisualizerComponent = (props: LazyAudioVisualizerProps) => preact.JSX.
 
 let cachedComponent: AudioVisualizerComponent | null = null;
 let loadPromise: Promise<AudioVisualizerComponent> | null = null;
+
+export function preloadAudioVisualizer(): void {
+  if (!cachedComponent && !loadPromise) {
+    void loadAudioVisualizer().catch(() => {});
+  }
+}
 
 function loadAudioVisualizer(): Promise<AudioVisualizerComponent> {
   if (cachedComponent) {

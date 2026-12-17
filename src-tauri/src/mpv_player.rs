@@ -8,14 +8,13 @@ use std::sync::{
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, WebviewWindow, window::Color};
 
-/// FM-Broadcast 0 dBFS audio stabilizer:
-/// 1) `dynaudnorm` fast/smooth leveler (`f=120:g=11:p=0.99:m=100.0:r=0.40:n=1:c=1:b=1`) lifts even ultra-quiet tracks up to broadcast RMS.
-/// 2) `acompressor` 4:1 soft-knee compressor with +6 dB makeup gain keeps speech/music dense and consistent.
-/// 3) `alimiter` look-ahead limiter (`limit=0.99`, -0.09 dBFS) drives cleanly to 0 dB without clipping.
+/// Transparent Volume Leveler (zero-saturation loudness normalizer + peak safety guard):
+/// 1) `dynaudnorm` (`f=350:g=15:p=0.89:m=12.0:r=0.18:n=1:c=1:b=1`) smoothly balances quiet and loud tracks to -15 dBFS RMS while capping peaks below -1.0 dBFS.
+/// 2) `alimiter` (`level_in=1.0:limit=0.94`) acts purely as a unity-gain safety peak guard (-0.5 dBFS) without overdrive or saturation.
 const MPV_0DB_FILTER: &str =
-    "lavfi=[dynaudnorm=f=120:g=11:p=0.99:m=100.0:r=0.40:n=1:c=1:b=1,acompressor=threshold=-14dB:ratio=4:attack=5:release=110:knee=6dB:makeup=6dB:link=average,alimiter=level_in=1.5:limit=0.99:attack=5:release=60:asc=1:level=disabled]";
+    "lavfi=[dynaudnorm=f=350:g=15:p=0.89:m=12.0:r=0.18:n=1:c=1:b=1,alimiter=level_in=1.0:limit=0.94:attack=5:release=60:asc=1:level=disabled]";
 const MPV_FALLBACK_FILTER: &str =
-    "lavfi=[dynaudnorm=f=120:g=11:p=0.99:m=100.0:r=0.40:n=1:c=1:b=1,alimiter=level_in=1.6:limit=0.99:attack=5:release=60:level=disabled]";
+    "lavfi=[dynaudnorm=f=350:g=15:p=0.89:m=12.0:r=0.18:n=1:c=1:b=1]";
 
 pub const VELOX_IDLE_BG: Color = Color(8, 9, 13, 255);
 pub const VELOX_TRANSPARENT_BG: Color = Color(0, 0, 0, 0);

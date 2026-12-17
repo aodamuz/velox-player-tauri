@@ -49,3 +49,23 @@ export function getNextPlaylistIndexOnEnd(
   }
   return (currentIndex + 1) % playlistLength;
 }
+
+export type PointerInputKind = 'mouse' | 'touch' | 'pen';
+
+export interface InputModeSnapshot {
+  hasFineHoverPointer: boolean;
+  isNarrowViewport: boolean;
+  lastPointerType: PointerInputKind | null;
+}
+
+export function shouldShowHistoryButton({
+  hasFineHoverPointer,
+  isNarrowViewport,
+  lastPointerType,
+}: InputModeSnapshot): boolean {
+  if (!hasFineHoverPointer || isNarrowViewport) {
+    return true;
+  }
+  return lastPointerType === 'touch' || lastPointerType === 'pen';
+}
+

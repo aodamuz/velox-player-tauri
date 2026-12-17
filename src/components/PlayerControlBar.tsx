@@ -78,7 +78,7 @@ export function PlayerControlBar({
       className={
         hasVideo
           ? 'mx-auto w-full max-w-5xl flex flex-col gap-2'
-          : 'mx-auto w-full max-w-4xl rounded-2xl bg-surface/95 border border-border-bar px-3.5 sm:px-5 py-2.5 shadow-2xl flex flex-col gap-1.5'
+          : 'mx-auto w-full max-w-4xl rounded-2xl bg-surface/96 border border-border-bar px-3.5 sm:px-5 py-2.5 shadow-2xl flex flex-col gap-1.5'
       }
     >
       <SeekBar
@@ -89,7 +89,7 @@ export function PlayerControlBar({
         onSeekRatio={onSeekRatio}
       />
 
-      <div className="flex items-center justify-between gap-2 h-10">
+      <div className="flex items-center justify-between gap-2 min-h-10.5">
         {/* Left Transport Cluster */}
         <div className="flex items-center gap-1 min-w-0">
           <ControlButton
@@ -112,7 +112,7 @@ export function PlayerControlBar({
             type="button"
             onClick={() => onAction({ type: 'TogglePlayPause' })}
             aria-label={isPlaying ? 'Pausar (Space)' : 'Reproducir (Space)'}
-            className="group relative mx-0.5 size-9.5 rounded-full bg-white text-zinc-950 hover:bg-sky-300 transition-colors duration-150 flex items-center justify-center shrink-0 shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="group relative mx-0.5 size-10.5 rounded-full bg-white text-zinc-950 hover:bg-sky-300 transition-colors duration-75 flex items-center justify-center shrink-0 shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             {isPlaying ? <PauseIcon className="size-4.5" /> : <PlayIcon className="size-4.5 translate-x-px" />}
             <TooltipLabel text={isPlaying ? 'Pausar (Space)' : 'Reproducir (Space)'} />
@@ -178,8 +178,8 @@ export function PlayerControlBar({
                 onAction({ type: 'AdjustVolume', delta: -0.05 });
               }
             }}
-            onPointerLeave={() => onDragVolumeChange(false)}
-            className="w-20 h-8.5 mx-1.5 items-center touch-none cursor-pointer hidden sm:flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 group"
+            onPointerCancel={() => onDragVolumeChange(false)}
+            className="w-20 h-10 mx-1.5 items-center touch-none cursor-pointer hidden sm:flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 group"
           >
             <div className="relative w-full h-1 rounded-full bg-white/18">
               <div
@@ -197,8 +197,8 @@ export function PlayerControlBar({
             active={compressorEnabled}
             tooltip={
               compressorEnabled
-                ? 'Compresor 0 dB: Activo (C)'
-                : 'Compresor 0 dB: Inactivo (C)'
+                ? 'Nivelador de volumen: Activo (C)'
+                : 'Nivelador de volumen: Inactivo (C)'
             }
             onClick={() => onAction({ type: 'ToggleCompressor' })}
           >
@@ -209,7 +209,7 @@ export function PlayerControlBar({
             type="button"
             onClick={onCycleSpeed}
             aria-label={`Velocidad ${formatSpeed(speed)}`}
-            className={`group relative h-8.5 min-w-9 sm:min-w-11 px-1.5 sm:px-2 rounded-lg font-mono text-micro font-medium tabular-nums transition-colors flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+            className={`group relative h-10 min-w-10 sm:min-w-11 px-2 rounded-lg font-mono text-micro font-medium tabular-nums transition-colors flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               Math.abs(speed - 1.0) > 0.01
                 ? 'bg-sky-400/18 hover:bg-sky-400/26 text-sky-300'
                 : 'hover:bg-white/10 text-ink-btn hover:text-white'
@@ -251,7 +251,8 @@ export function PlayerControlBar({
     <div
       onMouseEnter={onActivity}
       onMouseMove={onActivity}
-      className={`fixed bottom-0 inset-x-0 z-30 transition-opacity duration-200 ${
+      onPointerDown={onActivity}
+      className={`fixed bottom-0 inset-x-0 z-30 transition-opacity duration-100 ${
         hasVideo
           ? 'bg-gradient-to-t from-black/88 via-black/48 to-transparent pt-12 pb-[max(1rem,env(safe-area-inset-bottom))] px-4 sm:px-6'
           : 'px-3.5 sm:px-5 pb-[max(1rem,env(safe-area-inset-bottom))]'
@@ -282,7 +283,7 @@ function ControlButton({
       type="button"
       onClick={onClick}
       aria-label={tooltip}
-      className={`group relative size-8.5 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+      className={`group relative size-10 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
         hideOnNarrow ? 'hidden sm:flex' : 'flex'
       } ${
         active
@@ -298,7 +299,7 @@ function ControlButton({
 
 function TooltipLabel({ text }: { text: string }) {
   return (
-    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-md bg-surface border border-border-strong text-tiny font-medium text-ink-primary whitespace-nowrap shadow-lg z-50">
+    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-75 absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-md bg-surface border border-border-strong text-tiny font-medium text-ink-primary whitespace-nowrap shadow-lg z-50">
       {text}
     </span>
   );

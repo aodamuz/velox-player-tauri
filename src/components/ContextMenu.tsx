@@ -11,7 +11,7 @@ import { useContextMenuDismiss } from './context-menu/useContextMenuDismiss';
 export type { ContextMenuProps, ContextMenuState } from './context-menu/types';
 
 const ESTIMATED_MENU_WIDTH = 248;
-const ESTIMATED_MENU_HEIGHT = 272;
+const ESTIMATED_MENU_HEIGHT = 304;
 const SUBMENU_WIDTH = 220;
 const VIEWPORT_PADDING = 8;
 const SUBMENU_FLIP_BOTTOM_THRESHOLD = 430;
@@ -30,6 +30,8 @@ export function ContextMenu({
   onPlayHistoryItem,
   onToggleSelectHistoryItem,
   onRemoveHistoryItem,
+  onRemoveSelectedHistory,
+  onClearHistory,
   onClearSelection,
   onConvert,
   onSelectVisualizerMode,
@@ -107,7 +109,7 @@ export function ContextMenu({
         e.stopPropagation();
       }}
       style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-      className="fixed z-50 w-62 rounded-xl bg-surface border border-border-strong shadow-2xl py-1.5 text-label text-ink-primary"
+      className="fixed z-50 w-62 rounded-xl bg-surface/97 border border-border-strong shadow-2xl py-1.5 text-label text-ink-primary"
     >
       <div
         title={headerLabel}
@@ -136,6 +138,8 @@ export function ContextMenu({
         onPlayHistoryItem={onPlayHistoryItem}
         onToggleSelectHistoryItem={onToggleSelectHistoryItem}
         onRemoveHistoryItem={onRemoveHistoryItem}
+        onRemoveSelectedHistory={onRemoveSelectedHistory}
+        onClearHistory={onClearHistory}
         onClearSelection={onClearSelection}
         onConvert={onConvert}
         onSelectVisualizerMode={onSelectVisualizerMode}

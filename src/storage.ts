@@ -1,5 +1,6 @@
 const STORAGE_KEY = 'velox_player_state_v1';
 const MAX_HISTORY_ITEMS = 30;
+const AUDIO_DEFAULT_VERSION = 2;
 
 export interface HistoryEntry {
   id: string;
@@ -16,11 +17,15 @@ export interface PersistedState {
   history: HistoryEntry[];
 }
 
+interface StoredPersistedState extends Partial<PersistedState> {
+  audioDefaultVersion?: number;
+}
+
 export function defaultState(): PersistedState {
   return {
     volume: 0.85,
     muted: false,
-    compressorEnabled: true,
+    compressorEnabled: false,
     history: [],
   };
 }
@@ -29,7 +34,7 @@ export function loadPersistedState(persistHistory = true): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultState();
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    const parsed = JSON.parse(raw) as StoredPersistedState;
     const def = defaultState();
     const volume =
       typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
@@ -37,6 +42,7 @@ export function loadPersistedState(persistHistory = true): PersistedState {
         : def.volume;
     const muted = typeof parsed.muted === 'boolean' ? parsed.muted : def.muted;
     const compressorEnabled =
+      parsed.audioDefaultVersion === AUDIO_DEFAULT_VERSION &&
       typeof parsed.compressorEnabled === 'boolean'
         ? parsed.compressorEnabled
         : def.compressorEnabled;
@@ -68,11 +74,12 @@ export function loadPersistedState(persistHistory = true): PersistedState {
 
 export function savePersistedState(state: PersistedState, persistHistory = true): void {
   try {
-    const trimmed: PersistedState = {
+    const trimmed: PersistedState & { audioDefaultVersion: number } = {
       volume: Math.min(1, Math.max(0, state.volume)),
       muted: state.muted,
       compressorEnabled: state.compressorEnabled,
       history: persistHistory ? state.history.slice(0, MAX_HISTORY_ITEMS) : [],
+      audioDefaultVersion: AUDIO_DEFAULT_VERSION,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
   } catch {

@@ -116,7 +116,7 @@ export function createHarmonicCoreMaterial(
     iridescence: 0.78,
     iridescenceIOR: 1.4,
     emissive: palette.primary.clone(),
-    emissiveIntensity: 0.16,
+    emissiveIntensity: 0.22,
   });
 
   material.onBeforeCompile = (shader) => {
@@ -171,8 +171,8 @@ export function createHarmonicCoreMaterial(
       #include <emissivemap_fragment>
       float crest = smoothstep(-0.06, 0.32, vDisp);
       vec3 audioGlow = mix(uColorB, uColorA, crest);
-      float audioBoost = clamp(uBass * 0.42 + uTreble * 0.28 + uTransient * 0.45, 0.0, 0.95);
-      float glowPower = 0.08 + crest * (0.38 + audioBoost) * uActivity;
+      float audioBoost = clamp(uBass * 0.48 + uTreble * 0.32 + uTransient * 0.5, 0.0, 1.05);
+      float glowPower = 0.1 + crest * (0.48 + audioBoost) * uActivity;
       totalEmissiveRadiance += audioGlow * glowPower;
       `,
     );

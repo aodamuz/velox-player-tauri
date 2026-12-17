@@ -15,6 +15,7 @@ interface AudioVisualizerProps {
   palette: PaletteId;
   sensitivity: SensitivityId;
   titleVisible: boolean;
+  reserveTopRight?: boolean;
   onClick: () => void;
 }
 
@@ -22,12 +23,13 @@ export function AudioVisualizer({
   isPlaying,
   title,
   subtitle,
-  compressorEnabled = true,
+  compressorEnabled = false,
   audioGraph,
   mode,
   palette,
   sensitivity,
   titleVisible,
+  reserveTopRight = false,
   onClick,
 }: AudioVisualizerProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -43,6 +45,7 @@ export function AudioVisualizer({
 
   // Mount Three.js + GSAP stage once
   useEffect(() => {
+    gsap.ticker.lagSmoothing(0);
     const container = mountRef.current;
     if (!container) return;
 
@@ -97,26 +100,9 @@ export function AudioVisualizer({
     stageRef.current?.setSensitivity(sensitivity);
   }, [sensitivity]);
 
-  // Choreograph track change entrance with GSAP
+  // Notify 3D stage immediately on track change without entrance delay
   useEffect(() => {
     stageRef.current?.triggerTrackEntrance();
-
-    const headerEl = headerTextRef.current;
-    if (!headerEl || !titleVisible) return;
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reducedMotion) return;
-
-    const ctx = gsap.context(() => {
-      gsap.fromTo(
-        headerEl,
-        { opacity: 0, y: -10 },
-        { opacity: 1, y: 0, duration: 0.45, ease: 'power3.out' },
-      );
-    }, headerEl);
-
-    return () => ctx.revert();
   }, [title, titleVisible]);
 
   return (
@@ -149,7 +135,11 @@ export function AudioVisualizer({
 
       {/* Persistent Top-Left Track Info (hidden only when intentionally toggled off) */}
       {titleVisible && (
-        <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 px-5 sm:px-7 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
+        <header
+          className={`pointer-events-none fixed top-0 left-0 right-0 z-20 pl-5 sm:pl-7 pt-[max(1rem,env(safe-area-inset-top))] pb-3 ${
+            reserveTopRight ? 'pr-36' : 'pr-5 sm:pr-7'
+          }`}
+        >
           <div ref={headerTextRef} className="min-w-0 max-w-xl">
             <h1 className="truncate text-base sm:text-xl font-semibold tracking-[-0.015em] text-ink-bright text-balance">
               {title}
@@ -163,7 +153,7 @@ export function AudioVisualizer({
               <span className="whitespace-nowrap">{subtitle}</span>
               <span aria-hidden="true">·</span>
               <span className="whitespace-nowrap">
-                {compressorEnabled ? 'Compresor 0 dB' : 'Audio directo'}
+                {compressorEnabled ? 'Nivelador de volumen' : 'Audio directo'}
               </span>
               <span aria-hidden="true" className="hidden sm:inline">
                 ·

@@ -35,6 +35,8 @@ interface ContextMenuActionsProps {
   onPlayHistoryItem: (id: string) => void;
   onToggleSelectHistoryItem: (id: string) => void;
   onRemoveHistoryItem: (id: string) => void;
+  onRemoveSelectedHistory: () => void;
+  onClearHistory: () => void;
   onClearSelection: () => void;
   onConvert: (items: ResolvedContextTarget['items'], format: ConversionFormatId) => void;
   onSelectVisualizerMode: (mode: VisualizerMode) => void;
@@ -63,6 +65,8 @@ export function ContextMenuActions({
   onPlayHistoryItem,
   onToggleSelectHistoryItem,
   onRemoveHistoryItem,
+  onRemoveSelectedHistory,
+  onClearHistory,
   onClearSelection,
   onConvert,
   onSelectVisualizerMode,
@@ -209,20 +213,47 @@ export function ContextMenuActions({
       />
 
       {canClearSelection && (
+        <>
+          <ContextMenuItem
+            icon={<span className="text-ink-soft">✕</span>}
+            label={`Deseleccionar (${selectedCount})`}
+            onSelect={() => onRunAndClose(onClearSelection)}
+          />
+          <ContextMenuItem
+            icon={<TrashIcon className="size-4" />}
+            label={`Eliminar seleccionados (${selectedCount})`}
+            tone="danger"
+            onSelect={() => onRunAndClose(onRemoveSelectedHistory)}
+          />
+        </>
+      )}
+
+      {!canClearSelection && target.mode === 'all-history' && target.items.length > 0 && (
         <ContextMenuItem
-          icon={<span className="text-ink-soft">✕</span>}
-          label={`Limpiar selección (${selectedCount})`}
-          onSelect={() => onRunAndClose(onClearSelection)}
+          icon={<TrashIcon className="size-4" />}
+          label={`Limpiar historial (${target.items.length})`}
+          tone="danger"
+          onSelect={() => onRunAndClose(onClearHistory)}
         />
       )}
 
       {historyItem && (
-        <ContextMenuItem
-          icon={<TrashIcon className="size-4" />}
-          label="Quitar del historial"
-          tone="danger"
-          onSelect={() => onRunAndClose(() => onRemoveHistoryItem(historyItem.id))}
-        />
+        <>
+          <ContextMenuItem
+            icon={<TrashIcon className="size-4" />}
+            label="Quitar del historial"
+            tone="danger"
+            onSelect={() => onRunAndClose(() => onRemoveHistoryItem(historyItem.id))}
+          />
+          {clickedHistorySelected && selectedCount > 1 && (
+            <ContextMenuItem
+              icon={<TrashIcon className="size-4" />}
+              label={`Eliminar seleccionados (${selectedCount})`}
+              tone="danger"
+              onSelect={() => onRunAndClose(onRemoveSelectedHistory)}
+            />
+          )}
+        </>
       )}
 
       {target.mode !== 'history-item' && (
