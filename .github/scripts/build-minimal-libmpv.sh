@@ -20,7 +20,6 @@ pacman -S --needed --noconfirm \
   mingw-w64-x86_64-ninja \
   mingw-w64-x86_64-pkgconf \
   mingw-w64-x86_64-nasm \
-  mingw-w64-x86_64-yasm \
   mingw-w64-x86_64-libass \
   mingw-w64-x86_64-freetype \
   mingw-w64-x86_64-fribidi \
@@ -39,7 +38,9 @@ pacman -S --needed --noconfirm \
   mingw-w64-x86_64-libiconv \
   mingw-w64-x86_64-libwinpthread-git \
   mingw-w64-x86_64-python-jinja \
-  curl tar xz make
+  mingw-w64-x86_64-python-glad \
+  mingw-w64-x86_64-fast_float \
+  curl git tar xz make
 
 cat > "${WORK_DIR}/pkg-config-static" <<'EOF'
 #!/usr/bin/env bash
@@ -107,9 +108,9 @@ make install
 
 echo "==> Building minimal static libplacebo ${LIBPLACEBO_VER} (OpenGL only)..."
 cd "${SRC_DIR}"
-curl -fsSL "https://code.videolan.org/videolan/libplacebo/-/archive/${LIBPLACEBO_VER}/libplacebo-${LIBPLACEBO_VER}.tar.gz" -o libplacebo.tar.gz
 rm -rf "libplacebo-${LIBPLACEBO_VER}"
-tar -xf libplacebo.tar.gz
+git clone --depth 1 --branch "${LIBPLACEBO_VER}" --recurse-submodules --shallow-submodules \
+  "https://code.videolan.org/videolan/libplacebo.git" "libplacebo-${LIBPLACEBO_VER}"
 cd "libplacebo-${LIBPLACEBO_VER}"
 
 LP_OPTS=(
@@ -146,6 +147,9 @@ curl -fsSL "https://github.com/mpv-player/mpv/archive/refs/tags/${MPV_VER}.tar.g
 rm -rf "mpv-${MPV_VER#v}"
 tar -xf mpv.tar.gz
 cd "mpv-${MPV_VER#v}"
+
+# FFmpeg 7.1 removed AV_OPT_TYPE_CHANNEL_LAYOUT in favor of AV_OPT_TYPE_CHLAYOUT
+sed -i 's/AV_OPT_TYPE_CHANNEL_LAYOUT/AV_OPT_TYPE_CHLAYOUT/g' filters/f_lavfi.c
 
 MPV_OPTS=(
   --prefix="${PREFIX}"
