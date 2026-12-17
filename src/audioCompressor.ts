@@ -121,6 +121,8 @@ export class VeloxAudioGraph {
   private enabled: boolean;
   private attachedElement: HTMLMediaElement | null = null;
   private initPromise: Promise<void> | null = null;
+  private freqData: Uint8Array<ArrayBuffer> | null = null;
+  private bandsOut: number[] = [];
 
   constructor(initialEnabled: boolean) {
     this.enabled = initialEnabled;
@@ -254,17 +256,23 @@ export class VeloxAudioGraph {
   }
 
   public getFrequencyBands(count: number): number[] {
+    if (this.bandsOut.length !== count) {
+      this.bandsOut = new Array<number>(count).fill(0);
+    }
     if (!this.analyser) {
-      return new Array(count).fill(0);
+      this.bandsOut.fill(0);
+      return this.bandsOut;
     }
-    const data = new Uint8Array(this.analyser.frequencyBinCount);
-    this.analyser.getByteFrequencyData(data);
-    const out: number[] = [];
-    const step = Math.max(1, Math.floor(data.length / count));
+    const binCount = this.analyser.frequencyBinCount;
+    if (!this.freqData || this.freqData.length !== binCount) {
+      this.freqData = new Uint8Array(binCount);
+    }
+    this.analyser.getByteFrequencyData(this.freqData);
+    const step = Math.max(1, Math.floor(binCount / count));
     for (let i = 0; i < count; i++) {
-      const idx = Math.min(data.length - 1, i * step);
-      out.push(data[idx] / 255);
+      const idx = Math.min(binCount - 1, i * step);
+      this.bandsOut[i] = this.freqData[idx] / 255;
     }
-    return out;
+    return this.bandsOut;
   }
 }

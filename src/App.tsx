@@ -1,5 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  ComponentChildren,
+  TargetedDragEvent,
+  TargetedMouseEvent,
+  TargetedWheelEvent,
+} from 'preact';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { isTauri } from '@tauri-apps/api/core';
 import { VeloxAudioGraph } from './audioCompressor';
+import { AudioVisualizer } from './components/AudioVisualizer';
+import { HistoryDrawer } from './components/HistoryDrawer';
 import {
   CompressorIcon,
   ExitFullscreenIcon,
@@ -13,16 +22,7 @@ import {
   PrevIcon,
   SpeakerIcon,
 } from './components/Icons';
-import {
-  buildMediaId,
-  createMediaItemFromPath,
-  extractSubtitle,
-  isAudioFile,
-  isSupportedMediaFile,
-  isSupportedMediaPath,
-  MediaItem,
-  naturalCompare,
-} from './playlist';
+import { SeekBar } from './components/SeekBar';
 import {
   detectMpvBackend,
   listenMpvState,
@@ -41,7 +41,16 @@ import {
   resolveHistoryEntryPath,
   shouldUseTransparentWebview,
 } from './playerState';
-import { isTauri } from '@tauri-apps/api/core';
+import {
+  buildMediaId,
+  createMediaItemFromPath,
+  extractSubtitle,
+  isAudioFile,
+  isSupportedMediaFile,
+  isSupportedMediaPath,
+  MediaItem,
+  naturalCompare,
+} from './playlist';
 import { formatDuration, mapKeyDown, PlayerAction } from './shortcuts';
 import {
   HistoryEntry,
@@ -55,6 +64,7 @@ const DRAWER_HIDE_DELAY_MS = 500;
 const CONTROLS_HIDE_DELAY_MS = 2200;
 const LEFT_TRIGGER_PX = 24;
 const OSD_DURATION_MS = 1350;
+const PERSIST_DEBOUNCE_MS = 250;
 
 function formatSpeed(speed: number): string {
   const fixed = speed.toFixed(2);
@@ -68,7 +78,6 @@ export function App() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const seekBarRef = useRef<HTMLDivElement | null>(null);
   const volBarRef = useRef<HTMLDivElement | null>(null);
 
   const audioGraphRef = useRef<VeloxAudioGraph | null>(null);
@@ -102,15 +111,15 @@ export function App() {
   const hideControlsTimerRef = useRef<number | null>(null);
   const [draggingSeek, setDraggingSeek] = useState<boolean>(false);
   const [draggingVolume, setDraggingVolume] = useState<boolean>(false);
-  const [hoverSeekRatio, setHoverSeekRatio] = useState<number | null>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
 
   const [osdText, setOsdText] = useState<string | null>(null);
   const [osdVisible, setOsdVisible] = useState<boolean>(false);
   const osdTimerRef = useRef<number | null>(null);
 
-  const [eqBands, setEqBands] = useState<number[]>(() => new Array(9).fill(0.22));
   const [isMpvMode, setIsMpvMode] = useState<boolean>(false);
+  const isMpvModeRef = useRef<boolean>(false);
+  isMpvModeRef.current = isMpvMode;
 
   const currentItem = playlist[currentIndex] ?? null;
   const hasSource = currentItem !== null;
@@ -122,22 +131,39 @@ export function App() {
     document.documentElement.classList.toggle('velox-mpv-video', transparentMpvSurface);
   }, [transparentMpvSurface]);
 
-  // Persist audio preferences and history
+  // Debounce localStorage writes so rapid volume drags don't serialize JSON on every pixel
+  const latestStateRef = useRef({ volume, muted, compressorEnabled, history });
+  latestStateRef.current = { volume, muted, compressorEnabled, history };
+  const isInitialPersistRef = useRef(true);
+
   useEffect(() => {
-    savePersistedState({
-      volume,
-      muted,
-      compressorEnabled,
-      history,
-    });
+    if (isInitialPersistRef.current) {
+      isInitialPersistRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      savePersistedState(latestStateRef.current);
+    }, PERSIST_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
   }, [volume, muted, compressorEnabled, history]);
+
+  useEffect(() => {
+    const flush = () => savePersistedState(latestStateRef.current);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
 
   // Revoke object URLs on unmount
   useEffect(() => {
     const map = sessionFilesRef.current;
     return () => {
       for (const item of map.values()) {
-        URL.revokeObjectURL(item.url);
+        if (item.url.startsWith('blob:')) {
+          URL.revokeObjectURL(item.url);
+        }
       }
       map.clear();
     };
@@ -179,7 +205,7 @@ export function App() {
     };
   }, [bumpControlsActivity]);
 
-  // Keep browser document title synced like Windows titlebar
+  // Keep window/document title synced
   useEffect(() => {
     if (!currentItem) {
       document.title = 'Velox Player';
@@ -189,32 +215,45 @@ export function App() {
     document.title = `${currentItem.title} ${pos}— Velox Player`;
   }, [currentItem, currentIndex, playlist.length]);
 
-  // Sync media attributes whenever track/settings change
+  // Granular media sync effects (avoid resetting mpv af filter or other properties on volume change)
   useEffect(() => {
     if (isMpvMode) {
       void mpvApi.setVolume(volume, muted);
-      void mpvApi.setSpeed(speed);
-      void mpvApi.setLoop(looping);
-      void mpvApi.setCompressor(compressorEnabled);
-      return;
+    } else if (videoRef.current) {
+      videoRef.current.volume = volume;
+      videoRef.current.muted = muted;
     }
-    const el = videoRef.current;
-    if (!el) return;
-    el.volume = volume;
-    el.muted = muted;
-    el.playbackRate = speed;
-    el.loop = looping;
-  }, [isMpvMode, volume, muted, speed, looping, compressorEnabled]);
+  }, [isMpvMode, volume, muted]);
+
+  useEffect(() => {
+    if (isMpvMode) {
+      void mpvApi.setSpeed(speed);
+    } else if (videoRef.current) {
+      videoRef.current.playbackRate = speed;
+    }
+  }, [isMpvMode, speed]);
+
+  useEffect(() => {
+    if (isMpvMode) {
+      void mpvApi.setLoop(looping);
+    } else if (videoRef.current) {
+      videoRef.current.loop = looping;
+    }
+  }, [isMpvMode, looping]);
+
+  useEffect(() => {
+    if (isMpvMode) {
+      void mpvApi.setCompressor(compressorEnabled);
+    } else {
+      audioGraphRef.current?.setEnabled(compressorEnabled);
+    }
+  }, [isMpvMode, compressorEnabled]);
 
   // Load new item into libmpv (desktop) or <video> + AudioWorklet (iOS/Web)
   useEffect(() => {
     if (!currentItem) return;
 
     if (isMpvMode && currentItem.path) {
-      void mpvApi.setVolume(volume, muted);
-      void mpvApi.setSpeed(speed);
-      void mpvApi.setLoop(looping);
-      void mpvApi.setCompressor(compressorEnabled);
       void mpvApi.load(currentItem.path, !currentItem.isAudio);
       return;
     }
@@ -224,8 +263,8 @@ export function App() {
 
     audioGraphRef.current?.reset();
     el.src = currentItem.url;
-    el.volume = volume;
-    el.muted = muted;
+    el.volume = latestStateRef.current.volume;
+    el.muted = latestStateRef.current.muted;
     el.playbackRate = speed;
     el.loop = looping;
     el.load();
@@ -242,35 +281,6 @@ export function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentItem?.id, isMpvMode]);
-
-  // Audio stage live equalizer bar animation
-  useEffect(() => {
-    if (!currentItem || !currentItem.isAudio) return;
-    let rafId = 0;
-
-    const tick = () => {
-      if (isPlaying) {
-        const bands = audioGraphRef.current?.getFrequencyBands(9) ?? [];
-        const hasSignal = bands.some((b) => b > 0.02);
-        const now = performance.now() * 0.001;
-        setEqBands(
-          Array.from({ length: 9 }, (_, i) => {
-            if (hasSignal) {
-              return Math.max(0.2, Math.min(1, 0.2 + bands[i] * 0.85));
-            }
-            const phase = now * 7.5 + i * 0.85;
-            return 0.35 + 0.65 * (Math.sin(phase) * 0.5 + 0.5);
-          }),
-        );
-      } else {
-        setEqBands(new Array(9).fill(0.22));
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [currentItem, isPlaying]);
 
   // Fullscreen listener
   useEffect(() => {
@@ -291,11 +301,12 @@ export function App() {
 
       paths.sort((a, b) => naturalCompare(a, b));
 
+      const useMpv = isMpvModeRef.current;
       const items: MediaItem[] = paths.map((p) => {
         const id = `path::${p}`;
         const existing = sessionFilesRef.current.get(id);
         if (existing) return existing;
-        const item = createMediaItemFromPath(p, resolveWebMediaUrl(p));
+        const item = createMediaItemFromPath(p, useMpv ? '' : resolveWebMediaUrl(p));
         sessionFilesRef.current.set(id, item);
         return item;
       });
@@ -408,6 +419,7 @@ export function App() {
 
       const mpvOk = await detectMpvBackend();
       if (disposed) return;
+      isMpvModeRef.current = mpvOk;
       setIsMpvMode(mpvOk);
 
       if (mpvOk) {
@@ -704,11 +716,6 @@ export function App() {
         case 'ToggleCompressor': {
           setCompressorEnabled((prev) => {
             const next = !prev;
-            if (isMpvMode) {
-              void mpvApi.setCompressor(next);
-            } else {
-              audioGraphRef.current?.setEnabled(next);
-            }
             showOsd(next ? 'Compresor 0 dB: Activado' : 'Compresor 0 dB: Desactivado');
             return next;
           });
@@ -821,12 +828,8 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleAction]);
 
-  // Seek bar scrubbing
-  const seekAtClientX = useCallback(
-    (clientX: number) => {
-      const rect = seekBarRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+  const handleSeekRatio = useCallback(
+    (ratio: number) => {
       if (isMpvMode) {
         if (duration > 0) {
           const t = duration * ratio;
@@ -847,7 +850,6 @@ export function App() {
     [duration, isMpvMode],
   );
 
-  // Volume bar scrubbing
   const volumeAtClientX = useCallback(
     (clientX: number) => {
       const rect = volBarRef.current?.getBoundingClientRect();
@@ -861,7 +863,7 @@ export function App() {
   );
 
   // Left-edge drawer hover tracking
-  const handleStageMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleStageMouseMove = (e: TargetedMouseEvent<HTMLDivElement>) => {
     bumpControlsActivity();
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -891,7 +893,7 @@ export function App() {
     }, DRAWER_HIDE_DELAY_MS);
   };
 
-  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+  const handleStageWheel = (e: TargetedWheelEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.closest('[data-velox-drawer="true"]')) {
       return;
@@ -900,13 +902,21 @@ export function App() {
     handleAction({ type: 'AdjustVolume', delta });
   };
 
-  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = (e: TargetedDragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
 
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
       loadFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleStagePrimaryClick = () => {
+    if (drawerOpen) {
+      setDrawerOpen(false);
+    } else {
+      handleAction({ type: 'TogglePlayPause' });
     }
   };
 
@@ -920,7 +930,6 @@ export function App() {
     controlsVisible;
 
   const hideCursor = hasVideo && isPlaying && !showControls && !drawerOpen;
-  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
   const volPct = muted ? 0 : Math.min(100, Math.max(0, volume * 100));
 
   return (
@@ -936,8 +945,8 @@ export function App() {
         if (e.currentTarget === e.target) setIsDragOver(false);
       }}
       onDrop={handleDrop}
-      className={`relative w-screen h-screen ${
-        transparentMpvSurface ? 'bg-transparent' : 'bg-[#0b0f17]'
+      className={`relative size-full ${
+        transparentMpvSurface ? 'bg-transparent' : 'bg-canvas'
       } overflow-hidden flex items-center justify-center ${
         hideCursor ? 'cursor-none' : 'cursor-default'
       }`}
@@ -950,9 +959,10 @@ export function App() {
         accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.m4v,.flac,.opus,.alac,.m4a"
         className="hidden"
         onChange={(e) => {
-          if (e.target.files && e.target.files.length > 0) {
-            loadFiles(e.target.files);
-            e.target.value = '';
+          const files = e.currentTarget.files;
+          if (files && files.length > 0) {
+            loadFiles(files);
+            e.currentTarget.value = '';
           }
         }}
       />
@@ -961,33 +971,21 @@ export function App() {
       {isMpvMode ? (
         hasVideo && (
           <div
-            onClick={() => {
-              if (drawerOpen) {
-                setDrawerOpen(false);
-              } else {
-                handleAction({ type: 'TogglePlayPause' });
-              }
-            }}
-            onDoubleClick={() => {
+            onClick={handleStagePrimaryClick}
+            onDblClick={() => {
               if (!drawerOpen) {
                 handleAction({ type: 'ToggleFullscreen' });
               }
             }}
-            className="w-full h-full bg-transparent"
+            className="size-full bg-transparent"
           />
         )
       ) : (
         <video
           ref={videoRef}
           playsInline
-          onClick={() => {
-            if (drawerOpen) {
-              setDrawerOpen(false);
-            } else {
-              handleAction({ type: 'TogglePlayPause' });
-            }
-          }}
-          onDoubleClick={() => {
+          onClick={handleStagePrimaryClick}
+          onDblClick={() => {
             if (!drawerOpen) {
               handleAction({ type: 'ToggleFullscreen' });
             }
@@ -997,8 +995,7 @@ export function App() {
             setDuration(Number.isFinite(el.duration) ? el.duration : 0);
           }}
           onTimeUpdate={(e) => {
-            const el = e.currentTarget;
-            setCurrentTime(el.currentTime);
+            setCurrentTime(e.currentTarget.currentTime);
           }}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
@@ -1014,7 +1011,7 @@ export function App() {
               showOsd('Error de reproducción');
             }
           }}
-          className={`w-full h-full object-contain bg-[#0b0f17] ${
+          className={`size-full object-contain bg-canvas ${
             hasVideo ? 'block' : 'hidden'
           }`}
         />
@@ -1022,50 +1019,35 @@ export function App() {
 
       {/* Empty State */}
       {!hasSource && (
-        <div
+        <button
+          type="button"
           onClick={() => void openFilePicker()}
-          className="mb-[70px] w-[500px] max-w-[90vw] rounded-[14px] bg-[#141c2b] border border-[#2e3d57] px-6 py-8 text-center shadow-2xl cursor-pointer transition-colors hover:border-sky-400/60"
+          aria-label="Abrir archivo de video o audio"
+          className="mb-17.5 w-125 max-w-dropzone-max rounded-panel bg-panel border border-border-subtle px-6 py-8 text-center shadow-2xl cursor-pointer transition-colors hover:border-sky-400/60"
         >
-          <h1 className="text-[20px] font-semibold tracking-tight text-[#f2f7ff]">
+          <h1 className="text-xl font-semibold tracking-tight text-ink-primary">
             Velox Player
           </h1>
-          <p className="mt-2.5 text-[12.5px] font-semibold text-[#9eb0c9]">
+          <p className="mt-2.5 text-caption font-semibold text-ink-soft">
             Arrastra un video o audio aquí, o presiona O para abrir
           </p>
-          <p className="mt-3 text-[11.5px] text-sky-400/90">
+          <p className="mt-3 text-micro text-sky-400/90">
             Space Pausa &nbsp;·&nbsp; Flechas ±5s (Ctrl ±10s · Ctrl+Shift ±60s) &nbsp;·&nbsp; Borde izq: Historial
           </p>
-        </div>
+        </button>
       )}
 
       {/* Audio Stage */}
       {hasSource && !hasVideo && currentItem && (
-        <div
-          onClick={() => {
-            if (drawerOpen) {
-              setDrawerOpen(false);
-            } else {
-              handleAction({ type: 'TogglePlayPause' });
-            }
-          }}
-          className="mb-[90px] flex flex-col items-center justify-center px-8 text-center cursor-pointer"
-        >
-          <div className="w-[108px] h-[108px] rounded-full bg-[#1c263b] border-[1.5px] border-sky-400/85 flex items-center justify-center gap-[5px] shadow-[0_0_40px_rgba(56,189,248,0.12)]">
-            {eqBands.map((amp, i) => (
-              <div
-                key={i}
-                className="w-[4px] rounded-[2px] bg-sky-400 transition-[height] duration-75"
-                style={{ height: `${8 + 30 * amp}px` }}
-              />
-            ))}
-          </div>
-          <h2 className="mt-6 max-w-[80vw] truncate text-[20px] font-semibold text-[#f5f7fc]">
-            {currentItem.title}
-          </h2>
-          <p className="mt-1.5 text-[12.5px] font-semibold text-[#94a6bf]">
-            {playlist.length > 0 ? `Pista ${currentIndex + 1}/${playlist.length}` : 'Audio'}
-          </p>
-        </div>
+        <AudioVisualizer
+          isPlaying={isPlaying}
+          title={currentItem.title}
+          subtitle={
+            playlist.length > 0 ? `Pista ${currentIndex + 1}/${playlist.length}` : 'Audio'
+          }
+          audioGraph={audioGraphRef.current}
+          onClick={handleStagePrimaryClick}
+        />
       )}
 
       {/* Drag & drop visual highlight */}
@@ -1080,64 +1062,27 @@ export function App() {
             handleDrawerEnter();
             setDrawerOpen(true);
           }}
-          className="fixed left-[3px] top-1/2 -translate-y-[calc(50%+37px)] w-[4px] h-[56px] rounded-[2px] bg-sky-400/45 hover:bg-sky-400/90 transition-colors cursor-pointer z-20"
+          className="fixed left-edge-offset top-1/2 -translate-y-edge-center-offset w-1 h-14 rounded-xs bg-sky-400/45 hover:bg-sky-400/90 transition-colors cursor-pointer z-20"
         />
       )}
 
       {/* Left-Edge Recent Files History Drawer */}
       {drawerOpen && (
-        <aside
-          data-velox-drawer="true"
+        <HistoryDrawer
+          history={history}
+          currentItemId={currentItem?.id ?? null}
+          onSelectEntry={openHistoryEntry}
           onMouseEnter={handleDrawerEnter}
           onMouseLeave={handleDrawerLeave}
-          className="fixed left-[14px] top-[14px] bottom-[102px] w-[310px] max-w-[calc(100vw-28px)] rounded-[12px] bg-[#0d1421]/93 backdrop-blur-md border border-[#384761]/90 shadow-2xl flex flex-col z-30"
-        >
-          <div className="flex items-center justify-between px-[14px] pt-[12px] pb-[10px] border-b border-[#2e3d57]/70">
-            <span className="text-[13px] font-semibold text-[#f2f7ff]">
-              Historial reciente
-            </span>
-            <span className="text-[11.5px] text-[#8fa3c2]">
-              {history.length} archivos
-            </span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto velox-scroll px-[10px] py-[6px] space-y-1">
-            {history.length === 0 ? (
-              <div className="pt-8 text-center text-[12.5px] font-semibold text-[#8fa3c2]">
-                Aún no has reproducido archivos
-              </div>
-            ) : (
-              history.map((entry) => {
-                const isCurrent = currentItem?.id === entry.id;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    onClick={() => openHistoryEntry(entry)}
-                    className={`w-full text-left rounded-[8px] px-[10px] py-[5px] transition-colors ${
-                      isCurrent
-                        ? 'bg-sky-400/18 text-sky-400'
-                        : 'hover:bg-white/8 text-[#ebf2fc]'
-                    }`}
-                  >
-                    <div className="truncate text-[13px] font-semibold leading-[19px]">
-                      {entry.title}
-                    </div>
-                    <div className="truncate text-[11px] text-[#8c9ebd] leading-[16px]">
-                      {entry.subtitle}
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </aside>
+        />
       )}
 
-      {/* OSD Top Pill */}
+      {/* OSD Top Pill (solid translucent surface without GPU backdrop blur) */}
       {osdText && (
         <div
-          className={`pointer-events-none fixed top-[22px] left-1/2 -translate-x-1/2 w-[240px] h-[32px] rounded-[8px] bg-[#0f1724]/90 backdrop-blur-md border border-sky-400/75 flex items-center justify-center px-3 text-[12.5px] font-semibold text-[#f5faff] shadow-lg transition-opacity duration-200 z-40 ${
+          role="status"
+          aria-live="polite"
+          className={`pointer-events-none fixed top-5.5 left-1/2 -translate-x-1/2 w-60 h-8 rounded-lg bg-surface/95 border border-sky-400/75 flex items-center justify-center px-3 text-caption font-semibold text-ink-osd shadow-lg transition-opacity duration-200 z-40 ${
             osdVisible ? 'opacity-100' : 'opacity-0'
           }`}
         >
@@ -1145,66 +1090,24 @@ export function App() {
         </div>
       )}
 
-      {/* Floating Glass Control Bar */}
+      {/* Floating Control Bar (solid translucent surface without GPU backdrop blur over video) */}
       <div
         onMouseEnter={bumpControlsActivity}
         onMouseMove={bumpControlsActivity}
-        className={`fixed bottom-[16px] left-[18px] right-[18px] h-[74px] rounded-[12px] bg-[#0f1724]/90 backdrop-blur-md border border-[#33425c]/85 shadow-2xl px-[16px] transition-opacity duration-200 z-30 flex flex-col justify-between py-[10px] ${
+        className={`fixed bottom-4 left-4.5 right-4.5 h-18.5 rounded-xl bg-surface/95 border border-border-bar/85 shadow-2xl px-4 transition-opacity duration-200 z-30 flex flex-col justify-between py-2.5 ${
           showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
-        {/* Seek Bar */}
-        <div
-          ref={seekBarRef}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            setDraggingSeek(true);
-            seekAtClientX(e.clientX);
-          }}
-          onPointerMove={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
-            setHoverSeekRatio(ratio);
-            if (draggingSeek) {
-              seekAtClientX(e.clientX);
-            }
-          }}
-          onPointerUp={(e) => {
-            if (draggingSeek) {
-              setDraggingSeek(false);
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-          }}
-          onPointerLeave={() => {
-            setHoverSeekRatio(null);
-            setDraggingSeek(false);
-          }}
-          className="relative h-[16px] flex items-center cursor-pointer group"
-        >
-          {/* Hover Timestamp Preview */}
-          {hoverSeekRatio !== null && duration > 0 && (
-            <div
-              className="pointer-events-none absolute -top-[30px] -translate-x-1/2 px-2 py-0.5 rounded-[6px] bg-[#0f1724]/95 border border-[#384761]/90 text-[11.5px] font-semibold text-[#f2f7ff] whitespace-nowrap shadow"
-              style={{ left: `${hoverSeekRatio * 100}%` }}
-            >
-              {formatDuration(duration * hoverSeekRatio)}
-            </div>
-          )}
-
-          <div className="relative w-full h-[4px] rounded-[2px] bg-[#38455c]/90">
-            <div
-              className="h-full rounded-[2px] bg-sky-400"
-              style={{ width: `${progressPct}%` }}
-            />
-            <div
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[11px] h-[11px] rounded-full bg-sky-400 shadow transition-transform group-hover:scale-110"
-              style={{ left: `${progressPct}%` }}
-            />
-          </div>
-        </div>
+        <SeekBar
+          currentTime={currentTime}
+          duration={duration}
+          dragging={draggingSeek}
+          onDragChange={setDraggingSeek}
+          onSeekRatio={handleSeekRatio}
+        />
 
         {/* Transport & Tool Buttons Row */}
-        <div className="flex items-center justify-between gap-2 h-[34px]">
+        <div className="flex items-center justify-between gap-2 h-8.5">
           {/* Left Cluster */}
           <div className="flex items-center gap-1 min-w-0">
             <ControlButton
@@ -1238,7 +1141,7 @@ export function App() {
               <NextIcon />
             </ControlButton>
 
-            <span className="ml-2 font-mono text-[12.5px] text-[#dbe6f5] whitespace-nowrap tabular-nums">
+            <span className="ml-2 font-mono text-caption text-ink-time whitespace-nowrap tabular-nums">
               {formatDuration(currentTime)} / {formatDuration(duration)}
             </span>
           </div>
@@ -1256,6 +1159,12 @@ export function App() {
             {/* Volume Slider */}
             <div
               ref={volBarRef}
+              role="slider"
+              tabIndex={0}
+              aria-label="Volumen"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(volPct)}
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
                 setDraggingVolume(true);
@@ -1273,15 +1182,15 @@ export function App() {
                 }
               }}
               onPointerLeave={() => setDraggingVolume(false)}
-              className="w-[76px] h-[34px] mx-1.5 flex items-center cursor-pointer hidden sm:flex"
+              className="w-19 h-8.5 mx-1.5 items-center cursor-pointer hidden sm:flex"
             >
-              <div className="relative w-full h-[4px] rounded-[2px] bg-[#38455c]/90">
+              <div className="relative w-full h-1 rounded-xs bg-track/90">
                 <div
-                  className="h-full rounded-[2px] bg-[#e6f0fc]"
+                  className="h-full rounded-xs bg-ink-control"
                   style={{ width: `${volPct}%` }}
                 />
                 <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[9px] h-[9px] rounded-full bg-[#e6f0fc]"
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-vol-thumb rounded-full bg-ink-control"
                   style={{ left: `${volPct}%` }}
                 />
               </div>
@@ -1302,11 +1211,12 @@ export function App() {
             <button
               type="button"
               onClick={cycleSpeed}
+              aria-label={`Velocidad ${formatSpeed(speed)}`}
               title="Velocidad ([ / ])"
-              className={`group relative h-[34px] min-w-[46px] px-2 rounded-[8px] text-[12.5px] font-semibold transition-colors flex items-center justify-center ${
+              className={`group relative h-8.5 min-w-11.5 px-2 rounded-lg text-caption font-semibold transition-colors flex items-center justify-center ${
                 Math.abs(speed - 1.0) > 0.01
                   ? 'bg-sky-400/18 hover:bg-sky-400/28 text-sky-400'
-                  : 'hover:bg-white/10 text-[#d6e3f2] hover:text-white'
+                  : 'hover:bg-white/10 text-ink-btn hover:text-white'
               }`}
             >
               {formatSpeed(speed)}
@@ -1347,7 +1257,7 @@ interface ControlButtonProps {
   wide?: boolean;
   tooltip: string;
   onClick: () => void;
-  children: React.ReactNode;
+  children: ComponentChildren;
 }
 
 function ControlButton({
@@ -1362,12 +1272,12 @@ function ControlButton({
       type="button"
       onClick={onClick}
       aria-label={tooltip}
-      className={`group relative h-[34px] ${
-        wide ? 'w-[36px]' : 'w-[32px]'
-      } rounded-[8px] flex items-center justify-center transition-colors ${
+      className={`group relative h-8.5 ${
+        wide ? 'w-9' : 'w-8'
+      } rounded-lg flex items-center justify-center transition-colors ${
         active
           ? 'bg-sky-400/18 hover:bg-sky-400/28 text-sky-400'
-          : 'hover:bg-white/10 text-[#d6e3f2] hover:text-white'
+          : 'hover:bg-white/10 text-ink-btn hover:text-white'
       }`}
     >
       {children}
@@ -1378,7 +1288,7 @@ function ControlButton({
 
 function TooltipLabel({ text }: { text: string }) {
   return (
-    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-[34px] left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-[6px] bg-[#0f1724]/95 border border-[#384761]/90 text-[11.5px] font-normal text-[#f2f7ff] whitespace-nowrap shadow z-50">
+    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-8.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-md bg-surface/95 border border-border-strong/90 text-micro font-normal text-ink-primary whitespace-nowrap shadow z-50">
       {text}
     </span>
   );

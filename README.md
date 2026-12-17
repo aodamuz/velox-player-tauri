@@ -1,14 +1,13 @@
-# Velox Player (Windows 11 x64)
+# Velox Player
 
-Ultra-fast, minimal native Windows 11 x64 audio & video player written in Rust.
+Ultra-fast, minimal cross-platform audio & video player built with **Tauri v2**, **Preact**, **Tailwind CSS v4**, and **libmpv**.
 
 ## Key Capabilities
 
-- **Zero FFmpeg overhead**: Uses Microsoft Media Foundation (`IMFMediaEngine` + `IMFDXGIDeviceManager`) with hardware DXVA2/D3D11VA decoding directly on the GPU.
-- **Zero-copy GPU pipeline**: Decoded frames transfer directly into a Direct3D 11 `IDXGISwapChain1` backbuffer with Direct2D vector SVG-style icons.
-- **Transparent 0 dB Smart Audio Compressor**: Custom broadband Media Foundation Transform (`IMFTransform`) that raises quiet audio/video to a consistent 0 dBFS ceiling without altering frequencies (zero EQ/bass/mid/treble coloration).
-- **Persistent Volume & Left-Edge History Drawer**: Remembers your last volume/mute/compressor settings and recently played files in `%LOCALAPPDATA%\VeloxPlayer\state.dat`. Hovering the left edge opens the Recent Files drawer and auto-hides 500 ms after the pointer leaves.
-- **Windows 11 Installer (`velox-player-setup.exe`)**: Registers `Capabilities`, `RegisteredApplications`, `SupportedTypes`, and `OpenWithProgids` for all major video & audio formats.
+- **Hardware-Accelerated Engine (`libmpv` + Web fallback)**: Uses a minimal, statically linked `libmpv` (`vo=gpu`, `hwdec=auto-safe`) on desktop for zero-overhead decoding of MP4, MKV, WebM, MOV, AVI, FLAC, Opus, MP3, and more, with seamless HTML5 + Web Audio fallback for iOS/web.
+- **Transparent 0 dB Smart Audio Compressor**: Broadband dynamic loudness normalizer + brickwall limiter (`dynaudnorm` + `alimiter` in `libmpv` / `DynamicsCompressorNode` in Web Audio) that boosts quiet tracks to a clean ceiling without coloring EQ or stereo balance.
+- **Zero-Overhead Preact UI**: Minimal Vite 8 + Oxc/Rolldown frontend bundle (~70 KB JS uncompressed) with DOM-ref 60fps audio equalizer (`scaleY` compositor transforms), zero-rerender seek tooltip, and persisted local playback state & Recent Files history drawer.
+- **System Tray & Single Instance**: Desktop tray integration with optional background autostart, single-instance file routing, and OS file-association installers (`.exe`, `.msi`, `.deb`, `.AppImage`, unsigned `.ipa`).
 
 ## Keyboard Shortcuts
 
@@ -35,17 +34,24 @@ Ultra-fast, minimal native Windows 11 x64 audio & video player written in Rust.
 | `T` | Toggle Always on Top |
 | `O` / `Ctrl+O` | Open File Dialog |
 | `0` – `9` | Jump to 0% – 90% |
-| `Q` / `Ctrl+Q` | Quit |
+| `Q` / `Ctrl+Q` | Quit / Reset |
 
-## Build Locally (Windows 11 x64)
+## Development & Build
 
-```powershell
-cd rust-player
-cargo build --release --target x86_64-pc-windows-msvc
+Package manager: **pnpm**
+
+```bash
+# Install dependencies
+pnpm install
+
+# Run frontend in browser (Vite dev server)
+pnpm dev
+
+# Run full desktop app (requires Rust + libmpv-dev)
+pnpm tauri dev
+
+# Build production bundle & native installer
+pnpm tauri build
 ```
 
-To build the Windows 11 installer (`velox-player-setup.exe`) with Inno Setup 6:
-
-```powershell
-& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\velox-setup.iss
-```
+On Windows CI (`.github/workflows/build.yml`), `.github/scripts/build-minimal-libmpv.sh` builds and caches a stripped `libmpv-2.dll` (minimal static FFmpeg + OpenGL `libplacebo`, no Lua/JS/Vulkan/shaderc/encoders/muxers).

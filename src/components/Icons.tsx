@@ -1,10 +1,10 @@
-import React from 'react';
+import type { FunctionComponent } from 'preact';
 
 interface IconProps {
   className?: string;
 }
 
-export const HistoryIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const HistoryIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className={className}>
     <line x1="4.5" y1="7" x2="19.5" y2="7" />
     <line x1="4.5" y1="12" x2="19.5" y2="12" />
@@ -12,37 +12,37 @@ export const HistoryIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px
   </svg>
 );
 
-export const PrevIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const PrevIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" className={className}>
     <rect x="5.5" y="5.5" width="1.6" height="13" rx="0.5" />
     <polygon points="18,5.5 9.5,12 18,18.5" />
   </svg>
 );
 
-export const PlayIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const PlayIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" className={className}>
     <polygon points="7.5,4.5 18.5,12 7.5,19.5" />
   </svg>
 );
 
-export const PauseIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const PauseIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
     <rect x="6.5" y="5" width="3.5" height="14" rx="1.2" />
     <rect x="14" y="5" width="3.5" height="14" rx="1.2" />
   </svg>
 );
 
-export const NextIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const NextIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" className={className}>
     <polygon points="6,5.5 14.5,12 6,18.5" />
     <rect x="17" y="5.5" width="1.6" height="13" rx="0.5" />
   </svg>
 );
 
-export const SpeakerIcon: React.FC<{ muted: boolean; volume: number; className?: string }> = ({
+export const SpeakerIcon: FunctionComponent<{ muted: boolean; volume: number; className?: string }> = ({
   muted,
   volume,
-  className = 'w-[18px] h-[18px]',
+  className = 'size-4.5',
 }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
     <polygon points="3.5,9.5 7.5,9.5 12.5,5.5 12.5,18.5 7.5,14.5 3.5,14.5" />
@@ -60,7 +60,7 @@ export const SpeakerIcon: React.FC<{ muted: boolean; volume: number; className?:
   </svg>
 );
 
-export const CompressorIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const CompressorIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" className={className}>
     <line x1="4" y1="5.5" x2="20" y2="5.5" strokeWidth="1.8" />
     <line x1="5.5" y1="9.5" x2="5.5" y2="18.5" strokeWidth="2.1" />
@@ -70,7 +70,7 @@ export const CompressorIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[1
   </svg>
 );
 
-export const LoopIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const LoopIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
     <polyline points="4,11 4,8 6.5,6.5 19,6.5" />
     <polyline points="16.5,4 19.5,6.5 16.5,9" />
@@ -79,14 +79,14 @@ export const LoopIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' 
   </svg>
 );
 
-export const FolderOpenIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const FolderOpenIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className}>
     <polyline points="3.5,18.5 3.5,6.5 9.5,6.5 11.5,8.5 19.5,8.5 19.5,11" />
     <polygon points="3.5,18.5 6.2,11.5 21,11.5 18.5,18.5" />
   </svg>
 );
 
-export const FullscreenIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const FullscreenIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" className={className}>
     <polyline points="4.5,9 4.5,4.5 9,4.5" />
     <polyline points="15,4.5 19.5,4.5 19.5,9" />
@@ -95,7 +95,7 @@ export const FullscreenIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[1
   </svg>
 );
 
-export const ExitFullscreenIcon: React.FC<IconProps> = ({ className = 'w-[18px] h-[18px]' }) => (
+export const ExitFullscreenIcon: FunctionComponent<IconProps> = ({ className = 'size-4.5' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" className={className}>
     <polyline points="4.5,9 9,9 9,4.5" />
     <polyline points="15,4.5 15,9 19.5,9" />

@@ -1,5 +1,53 @@
 @import "tailwindcss";
 
+@theme {
+  --color-canvas: #0b0f17;
+  --color-surface: #0f1724;
+  --color-drawer: #0d1421;
+  --color-panel: #141c2b;
+  --color-visualizer-surface: #1c263b;
+  --color-border-subtle: #2e3d57;
+  --color-border-bar: #33425c;
+  --color-border-strong: #384761;
+  --color-track: #38455c;
+  --color-ink-primary: #f2f7ff;
+  --color-ink-bright: #f5f7fc;
+  --color-ink-osd: #f5faff;
+  --color-ink-control: #e6f0fc;
+  --color-ink-item: #ebf2fc;
+  --color-ink-time: #dbe6f5;
+  --color-ink-btn: #d6e3f2;
+  --color-ink-soft: #9eb0c9;
+  --color-ink-muted: #94a6bf;
+  --color-ink-subtle: #8fa3c2;
+  --color-ink-secondary: #8c9ebd;
+
+  --text-tiny: 11px;
+  --text-micro: 11.5px;
+  --text-caption: 12.5px;
+  --text-label: 13px;
+
+  --leading-drawer-title: 19px;
+
+  --radius-panel: 14px;
+
+  --shadow-visualizer: 0 0 40px rgba(56, 189, 248, 0.12);
+
+  --spacing-edge-offset: 3px;
+  --spacing-drawer-item: 5px;
+  --spacing-visualizer-gap: 5px;
+  --spacing-vol-thumb: 9px;
+  --spacing-seek-thumb: 11px;
+  --spacing-drawer-max: calc(100vw - 28px);
+  --spacing-dropzone-max: 90vw;
+  --spacing-stage-title: 80vw;
+  --spacing-edge-center-offset: calc(50% + 37px);
+}
+
+@utility border-visualizer {
+  border-width: 1.5px;
+}
+
 @layer base {
   html,
   body,

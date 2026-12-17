@@ -1,13 +1,28 @@
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import preact from '@preact/preset-vite';
 import tailwindcss from '@tailwindcss/vite';
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [preact({ reactAliasesEnabled: false }), tailwindcss()],
   clearScreen: false,
   envPrefix: ['VITE_', 'TAURI_ENV_'],
+  build: {
+    target: 'esnext',
+    minify: 'oxc',
+    cssMinify: true,
+    rolldownOptions: {
+      output: {
+        minify: {
+          compress: {
+            dropConsole: true,
+            dropDebugger: true,
+          },
+        },
+      },
+    },
+  },
   server: {
     host: host || '0.0.0.0',
     port: 3000,

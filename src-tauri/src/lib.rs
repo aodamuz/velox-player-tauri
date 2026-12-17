@@ -104,9 +104,7 @@ pub fn run() {
 
     let mut builder = tauri::Builder::default()
         .manage(PendingFiles(Mutex::new(initial_files)))
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_dialog::init());
 
     #[cfg(desktop)]
     {
@@ -132,13 +130,6 @@ pub fn run() {
 
     builder
         .setup(move |app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
 
             #[cfg(desktop)]
             {

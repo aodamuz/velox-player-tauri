@@ -28,13 +28,17 @@ pub struct MpvPlaybackState {
 struct NativeSurface {
     wid: i64,
     #[cfg(target_os = "windows")]
-    child_hwnd: isize,
+    parent_hwnd: isize,
+    #[cfg(target_os = "windows")]
+    backing_hwnd: isize,
     #[cfg(target_os = "linux")]
     x11_window: Option<u32>,
+    #[cfg(target_os = "linux")]
+    x11_conn: Option<x11rb::rust_connection::RustConnection>,
 }
 
 impl NativeSurface {
-    fn create(window: &WebviewWindow) -> Result<Self, String> {
+    fn create(window: &WebviewWindow, active_video: Arc<AtomicBool>) -> Result<Self, String> {
         let handle = window.window_handle().map_err(|e| e.to_string())?;
         let size = window.inner_size().map_err(|e| e.to_string())?;
 
@@ -42,21 +46,23 @@ impl NativeSurface {
             #[cfg(target_os = "windows")]
             RawWindowHandle::Win32(win32) => {
                 let parent_hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-                let child_hwnd = unsafe {
-                    create_win32_child(parent_hwnd, size.width as i32, size.height as i32)?
-                };
+                let backing_hwnd =
+                    unsafe { create_win32_backing(parent_hwnd, Arc::clone(&active_video))? };
                 Ok(Self {
-                    wid: child_hwnd as i64,
-                    child_hwnd: child_hwnd as isize,
+                    wid: backing_hwnd as i64,
+                    parent_hwnd: parent_hwnd as isize,
+                    backing_hwnd: backing_hwnd as isize,
                 })
             }
             #[cfg(target_os = "linux")]
             RawWindowHandle::Xlib(xlib) => {
-                let child_win =
+                let _ = active_video;
+                let (child_win, conn) =
                     create_x11_child(xlib.window as u32, size.width as u16, size.height as u16)?;
                 Ok(Self {
                     wid: child_win as i64,
                     x11_window: Some(child_win),
+                    x11_conn: Some(conn),
                 })
             }
             _ => Err("Unsupported native window handle for libmpv embedding".to_string()),
@@ -66,45 +72,17 @@ impl NativeSurface {
     fn set_visible(&self, visible: bool, width: u32, height: u32) {
         #[cfg(target_os = "windows")]
         unsafe {
-            use windows_sys::Win32::Foundation::HWND;
-            use windows_sys::Win32::Graphics::Gdi::{
-                RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
-            };
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                HWND_BOTTOM, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-                SetWindowPos, ShowWindow,
-            };
-
-            let hwnd = self.child_hwnd as HWND;
-            if visible {
-                let flags = if width > 0 && height > 0 {
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW
-                } else {
-                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
-                };
-                SetWindowPos(
-                    hwnd,
-                    HWND_BOTTOM,
-                    0,
-                    0,
-                    width.max(1) as i32,
-                    height.max(1) as i32,
-                    flags,
-                );
-                RedrawWindow(
-                    hwnd,
-                    std::ptr::null(),
-                    std::ptr::null_mut(),
-                    RDW_INVALIDATE | RDW_UPDATENOW,
-                );
-            } else {
-                ShowWindow(hwnd, SW_HIDE);
-            }
+            let _ = (width, height);
+            sync_win32_backing(
+                self.parent_hwnd as windows_sys::Win32::Foundation::HWND,
+                self.backing_hwnd as windows_sys::Win32::Foundation::HWND,
+                visible,
+            );
         }
 
         #[cfg(target_os = "linux")]
-        if let Some(win) = self.x11_window {
-            set_x11_child_visible(win, visible, width as u16, height as u16);
+        if let (Some(conn), Some(win)) = (self.x11_conn.as_ref(), self.x11_window) {
+            set_x11_child_visible(conn, win, visible, width as u16, height as u16);
         }
 
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
@@ -118,31 +96,18 @@ impl NativeSurface {
 
         #[cfg(target_os = "windows")]
         unsafe {
-            use windows_sys::Win32::Foundation::HWND;
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                HWND_BOTTOM, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
-            };
-            let flags = if visible {
-                SWP_NOACTIVATE | SWP_SHOWWINDOW
-            } else {
-                SWP_NOACTIVATE | SWP_HIDEWINDOW
-            };
-            SetWindowPos(
-                self.child_hwnd as HWND,
-                HWND_BOTTOM,
-                0,
-                0,
-                width as i32,
-                height as i32,
-                flags,
+            sync_win32_backing(
+                self.parent_hwnd as windows_sys::Win32::Foundation::HWND,
+                self.backing_hwnd as windows_sys::Win32::Foundation::HWND,
+                visible,
             );
         }
 
         #[cfg(target_os = "linux")]
-        if let Some(win) = self.x11_window {
-            resize_x11_child(win, width as u16, height as u16);
+        if let (Some(conn), Some(win)) = (self.x11_conn.as_ref(), self.x11_window) {
+            resize_x11_child(conn, win, width as u16, height as u16);
             if !visible {
-                set_x11_child_visible(win, false, width as u16, height as u16);
+                set_x11_child_visible(conn, win, false, width as u16, height as u16);
             }
         }
 
@@ -158,14 +123,12 @@ pub fn force_redraw_window(window: &WebviewWindow) {
     {
         unsafe {
             use windows_sys::Win32::Foundation::HWND;
-            use windows_sys::Win32::Graphics::Gdi::{
-                RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
-            };
+            use windows_sys::Win32::Graphics::Gdi::{RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow};
             RedrawWindow(
                 win32.hwnd.get() as HWND,
                 std::ptr::null(),
                 std::ptr::null_mut(),
-                RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN,
+                RDW_INVALIDATE | RDW_UPDATENOW,
             );
         }
     }
@@ -174,30 +137,170 @@ pub fn force_redraw_window(window: &WebviewWindow) {
 }
 
 #[cfg(target_os = "windows")]
-unsafe fn create_win32_child(
+const VELOX_BACKING_SUBCLASS_ID: usize = 0x5645_4C58;
+
+#[cfg(target_os = "windows")]
+struct Win32BackingSync {
+    backing_hwnd: isize,
+    active_video: Arc<AtomicBool>,
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn win32_backing_wndproc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    w_param: windows_sys::Win32::Foundation::WPARAM,
+    l_param: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, MA_NOACTIVATE, WM_CLOSE, WM_MOUSEACTIVATE,
+    };
+
+    match msg {
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as isize,
+        WM_CLOSE => 0,
+        _ => unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) },
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn win32_parent_subclass_proc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    u_msg: u32,
+    w_param: windows_sys::Win32::Foundation::WPARAM,
+    l_param: windows_sys::Win32::Foundation::LPARAM,
+    u_id_subclass: usize,
+    dw_ref_data: usize,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, SIZE_MINIMIZED, SW_HIDE, ShowWindow, WM_ACTIVATE, WM_MOVE, WM_NCDESTROY,
+        WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED,
+    };
+
+    let data_ptr = dw_ref_data as *mut Win32BackingSync;
+    if !data_ptr.is_null() {
+        let data = unsafe { &*data_ptr };
+        let backing_hwnd = data.backing_hwnd as HWND;
+        match u_msg {
+            WM_SHOWWINDOW if w_param == 0 => unsafe {
+                ShowWindow(backing_hwnd, SW_HIDE);
+            },
+            WM_SIZE if w_param == SIZE_MINIMIZED as usize => unsafe {
+                ShowWindow(backing_hwnd, SW_HIDE);
+            },
+            WM_WINDOWPOSCHANGED | WM_MOVE | WM_SIZE | WM_SHOWWINDOW | WM_ACTIVATE => unsafe {
+                sync_win32_backing(
+                    hwnd,
+                    backing_hwnd,
+                    data.active_video.load(Ordering::Relaxed),
+                );
+            },
+            WM_NCDESTROY => unsafe {
+                RemoveWindowSubclass(hwnd, Some(win32_parent_subclass_proc), u_id_subclass);
+                let boxed = Box::from_raw(data_ptr);
+                DestroyWindow(boxed.backing_hwnd as HWND);
+            },
+            _ => {}
+        }
+    }
+
+    unsafe { DefSubclassProc(hwnd, u_msg, w_param, l_param) }
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn sync_win32_backing(
+    parent_hwnd: windows_sys::Win32::Foundation::HWND,
+    backing_hwnd: windows_sys::Win32::Foundation::HWND,
+    active_video: bool,
+) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, IsIconic, IsWindowVisible, IsZoomed, SW_HIDE, SWP_NOACTIVATE,
+        SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+    };
+
+    unsafe {
+        if !active_video || IsWindowVisible(parent_hwnd) == 0 || IsIconic(parent_hwnd) != 0 {
+            ShowWindow(backing_hwnd, SW_HIDE);
+            return;
+        }
+
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetClientRect(parent_hwnd, &mut rc) == 0 {
+            return;
+        }
+
+        let width = rc.right - rc.left;
+        let height = rc.bottom - rc.top;
+        if width <= 0 || height <= 0 {
+            ShowWindow(backing_hwnd, SW_HIDE);
+            return;
+        }
+
+        let mut pt = POINT {
+            x: rc.left,
+            y: rc.top,
+        };
+        if ClientToScreen(parent_hwnd, &mut pt) == 0 {
+            return;
+        }
+
+        let corner_pref = if IsZoomed(parent_hwnd) != 0 {
+            DWMWCP_DONOTROUND
+        } else {
+            DWMWCP_ROUND
+        };
+        let _ = DwmSetWindowAttribute(
+            backing_hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as _,
+            &corner_pref as *const _ as *const _,
+            std::mem::size_of_val(&corner_pref) as u32,
+        );
+
+        // Place the unowned WS_POPUP video window directly behind the transparent WebView2 host
+        SetWindowPos(
+            backing_hwnd,
+            parent_hwnd,
+            pt.x,
+            pt.y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn create_win32_backing(
     parent: windows_sys::Win32::Foundation::HWND,
-    width: i32,
-    height: i32,
+    active_video: Arc<AtomicBool>,
 ) -> Result<windows_sys::Win32::Foundation::HWND, String> {
     use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{BOOL, TRUE};
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
     use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
+    use windows_sys::Win32::UI::Shell::SetWindowSubclass;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetWindowLongPtrW,
-        HWND_BOTTOM, RegisterClassW, SWP_HIDEWINDOW, SWP_NOACTIVATE, SetWindowLongPtrW,
-        SetWindowPos, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        CS_HREDRAW, CS_VREDRAW, CreateWindowExW, RegisterClassW, WNDCLASSW, WS_CLIPCHILDREN,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     };
 
     let class_name: Vec<u16> = "VeloxMpvSurface\0".encode_utf16().collect();
     unsafe {
-        // Ensure the parent window clips child HWNDs (WebView2 + mpv surface)
-        let parent_style = GetWindowLongPtrW(parent, GWL_STYLE);
-        if (parent_style & WS_CLIPCHILDREN as isize) == 0 {
-            SetWindowLongPtrW(parent, GWL_STYLE, parent_style | WS_CLIPCHILDREN as isize);
-        }
-
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(DefWindowProcW),
+            lpfnWndProc: Some(win32_backing_wndproc),
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: null_mut(),
@@ -209,41 +312,62 @@ unsafe fn create_win32_child(
         };
         RegisterClassW(&wc);
 
-        // Start hidden so the idle/audio UI never leaks a black or transparent child surface
+        // Create an unowned WS_POPUP backing window so DWM composites the transparent WebView2
+        // window directly above libmpv instead of clipping a WS_CHILD sibling behind WebView2.
         let hwnd = CreateWindowExW(
-            0,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name.as_ptr(),
             null(),
-            WS_CHILD | WS_CLIPSIBLINGS,
+            WS_POPUP | WS_CLIPCHILDREN,
             0,
             0,
-            width.max(1),
-            height.max(1),
-            parent,
+            1,
+            1,
+            null_mut(),
             null_mut(),
             null_mut(),
             null(),
         );
 
         if hwnd.is_null() {
-            return Err("Failed to create Win32 child HWND for libmpv".to_string());
+            return Err("Failed to create Win32 backing HWND for libmpv".to_string());
         }
 
-        SetWindowPos(
+        let disable_transitions: BOOL = TRUE;
+        let _ = DwmSetWindowAttribute(
             hwnd,
-            HWND_BOTTOM,
-            0,
-            0,
-            width.max(1),
-            height.max(1),
-            SWP_NOACTIVATE | SWP_HIDEWINDOW,
+            DWMWA_TRANSITIONS_FORCEDISABLED as _,
+            &disable_transitions as *const _ as *const _,
+            std::mem::size_of::<BOOL>() as u32,
         );
+
+        let sync_data = Box::new(Win32BackingSync {
+            backing_hwnd: hwnd as isize,
+            active_video,
+        });
+        let sync_ptr = Box::into_raw(sync_data);
+        if SetWindowSubclass(
+            parent,
+            Some(win32_parent_subclass_proc),
+            VELOX_BACKING_SUBCLASS_ID,
+            sync_ptr as usize,
+        ) == 0
+        {
+            drop(Box::from_raw(sync_ptr));
+            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+            return Err("Failed to subclass parent HWND for libmpv backing sync".to_string());
+        }
+
         Ok(hwnd)
     }
 }
 
 #[cfg(target_os = "linux")]
-fn create_x11_child(parent: u32, width: u16, height: u16) -> Result<u32, String> {
+fn create_x11_child(
+    parent: u32,
+    width: u16,
+    height: u16,
+) -> Result<(u32, x11rb::rust_connection::RustConnection), String> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{
         ConfigureWindowAux, ConnectionExt, CreateWindowAux, StackMode, WindowClass,
@@ -274,37 +398,21 @@ fn create_x11_child(parent: u32, width: u16, height: u16) -> Result<u32, String>
     )
     .map_err(|e| e.to_string())?;
     conn.flush().map_err(|e| e.to_string())?;
-    Ok(win)
+    Ok((win, conn))
 }
 
 #[cfg(target_os = "linux")]
-fn set_x11_child_visible(win: u32, visible: bool, width: u16, height: u16) {
+fn set_x11_child_visible(
+    conn: &x11rb::rust_connection::RustConnection,
+    win: u32,
+    visible: bool,
+    width: u16,
+    height: u16,
+) {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, StackMode};
 
-    if let Ok((conn, _)) = x11rb::connect(None) {
-        if visible {
-            let _ = conn.configure_window(
-                win,
-                &ConfigureWindowAux::new()
-                    .width(width.max(1) as u32)
-                    .height(height.max(1) as u32)
-                    .stack_mode(StackMode::BELOW),
-            );
-            let _ = conn.map_window(win);
-        } else {
-            let _ = conn.unmap_window(win);
-        }
-        let _ = conn.flush();
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn resize_x11_child(win: u32, width: u16, height: u16) {
-    use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, StackMode};
-
-    if let Ok((conn, _)) = x11rb::connect(None) {
+    if visible {
         let _ = conn.configure_window(
             win,
             &ConfigureWindowAux::new()
@@ -312,8 +420,31 @@ fn resize_x11_child(win: u32, width: u16, height: u16) {
                 .height(height.max(1) as u32)
                 .stack_mode(StackMode::BELOW),
         );
-        let _ = conn.flush();
+        let _ = conn.map_window(win);
+    } else {
+        let _ = conn.unmap_window(win);
     }
+    let _ = conn.flush();
+}
+
+#[cfg(target_os = "linux")]
+fn resize_x11_child(
+    conn: &x11rb::rust_connection::RustConnection,
+    win: u32,
+    width: u16,
+    height: u16,
+) {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, StackMode};
+
+    let _ = conn.configure_window(
+        win,
+        &ConfigureWindowAux::new()
+            .width(width.max(1) as u32)
+            .height(height.max(1) as u32)
+            .stack_mode(StackMode::BELOW),
+    );
+    let _ = conn.flush();
 }
 
 pub struct MpvController {
@@ -402,7 +533,8 @@ pub fn mpv_init(
     }
 
     let _ = window.set_background_color(Some(VELOX_IDLE_BG));
-    let surface = NativeSurface::create(&window)?;
+    let active_video = Arc::new(AtomicBool::new(false));
+    let surface = NativeSurface::create(&window, Arc::clone(&active_video))?;
     let wid = surface.wid;
 
     let mpv = Mpv::with_initializer(|init| {
@@ -422,19 +554,27 @@ pub fn mpv_init(
     let mpv_arc = Arc::new(Mutex::new(mpv));
     let stop_flag = Arc::new(AtomicBool::new(false));
     let active_media = Arc::new(AtomicBool::new(false));
-    let active_video = Arc::new(AtomicBool::new(false));
 
     let poller_mpv = Arc::clone(&mpv_arc);
     let poller_stop = Arc::clone(&stop_flag);
     let poller_active = Arc::clone(&active_media);
     std::thread::spawn(move || {
         let mut last_eof = false;
+        let mut last_time = f64::NAN;
+        let mut last_duration = f64::NAN;
+        let mut last_playing: Option<bool> = None;
+
         while !poller_stop.load(Ordering::Relaxed) {
             if !poller_active.load(Ordering::Relaxed) {
                 last_eof = false;
-                std::thread::sleep(Duration::from_millis(120));
+                last_time = f64::NAN;
+                last_duration = f64::NAN;
+                last_playing = None;
+                std::thread::sleep(Duration::from_millis(220));
                 continue;
             }
+
+            let mut is_playing = false;
             if let Ok(mpv) = poller_mpv.lock() {
                 let current_time = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
                 let duration = mpv.get_property::<f64>("duration").unwrap_or(0.0);
@@ -443,18 +583,32 @@ pub fn mpv_init(
 
                 let eof_edge = eof && !last_eof;
                 last_eof = eof;
+                is_playing = !paused && !eof;
 
-                let _ = app.emit(
-                    "mpv://state",
-                    MpvPlaybackState {
-                        current_time,
-                        duration,
-                        is_playing: !paused && !eof,
-                        eof_reached: eof_edge,
-                    },
-                );
+                let changed = eof_edge
+                    || last_playing != Some(is_playing)
+                    || !last_time.is_finite()
+                    || (current_time - last_time).abs() >= 0.04
+                    || !last_duration.is_finite()
+                    || (duration - last_duration).abs() >= 0.01;
+
+                if changed {
+                    last_time = current_time;
+                    last_duration = duration;
+                    last_playing = Some(is_playing);
+                    let _ = app.emit(
+                        "mpv://state",
+                        MpvPlaybackState {
+                            current_time,
+                            duration,
+                            is_playing,
+                            eof_reached: eof_edge,
+                        },
+                    );
+                }
             }
-            std::thread::sleep(Duration::from_millis(80));
+            let sleep_ms = if is_playing { 80 } else { 220 };
+            std::thread::sleep(Duration::from_millis(sleep_ms));
         }
     });
 
