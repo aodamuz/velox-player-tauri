@@ -8,13 +8,14 @@ use std::sync::{
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, WebviewWindow, window::Color};
 
-/// Broadcast-grade audio stabilizer: smooth -16 dBFS program leveler (`dynaudnorm`),
-/// gentle 2.5:1 soft-knee compressor (`acompressor`), and -1.0 dBFS look-ahead limiter (`alimiter`).
-/// Channel-coupled (`n=1`, `link=average`) so stereo imaging and frequency balance stay clean without saturation.
+/// FM-Broadcast 0 dBFS audio stabilizer:
+/// 1) `dynaudnorm` fast/smooth leveler (`f=120:g=11:p=0.99:m=100.0:r=0.40:n=1:c=1:b=1`) lifts even ultra-quiet tracks up to broadcast RMS.
+/// 2) `acompressor` 4:1 soft-knee compressor with +6 dB makeup gain keeps speech/music dense and consistent.
+/// 3) `alimiter` look-ahead limiter (`limit=0.99`, -0.09 dBFS) drives cleanly to 0 dB without clipping.
 const MPV_0DB_FILTER: &str =
-    "lavfi=[dynaudnorm=f=300:g=31:p=0.891:m=18.0:r=0.16:n=1:c=1,acompressor=threshold=-15dB:ratio=2.5:attack=12:release=180:knee=4dB:link=average,alimiter=limit=0.8913:attack=5:release=85:level=disabled]";
+    "lavfi=[dynaudnorm=f=120:g=11:p=0.99:m=100.0:r=0.40:n=1:c=1:b=1,acompressor=threshold=-14dB:ratio=4:attack=5:release=110:knee=6dB:makeup=6dB:link=average,alimiter=level_in=1.5:limit=0.99:attack=5:release=60:asc=1:level=disabled]";
 const MPV_FALLBACK_FILTER: &str =
-    "lavfi=[dynaudnorm=f=300:g=31:p=0.891:m=18.0:r=0.16:n=1:c=1,alimiter=limit=0.8913:attack=5:release=85:level=disabled]";
+    "lavfi=[dynaudnorm=f=120:g=11:p=0.99:m=100.0:r=0.40:n=1:c=1:b=1,alimiter=level_in=1.6:limit=0.99:attack=5:release=60:level=disabled]";
 
 pub const VELOX_IDLE_BG: Color = Color(11, 15, 23, 255);
 pub const VELOX_TRANSPARENT_BG: Color = Color(0, 0, 0, 0);

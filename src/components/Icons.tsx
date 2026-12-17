@@ -103,3 +103,27 @@ export const ExitFullscreenIcon: FunctionComponent<IconProps> = ({ className = '
     <polyline points="9,19.5 9,15 4.5,15" />
   </svg>
 );
+
+export const ConvertIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M4 7h12" />
+    <polyline points="13,4 16,7 13,10" />
+    <path d="M20 17H8" />
+    <polyline points="11,14 8,17 11,20" />
+  </svg>
+);
+
+export const ChevronRightIcon: FunctionComponent<IconProps> = ({ className = 'size-3.5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <polyline points="9,6 15,12 9,18" />
+  </svg>
+);
+
+export const TrashIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <polyline points="4,7 20,7" />
+    <path d="M9 7V4.8c0-.44.36-.8.8-.8h4.4c.44 0 .8.36.8.8V7" />
+    <path d="M6.5 7l1 12.2c.04.45.42.8.88.8h7.24c.46 0 .84-.35.88-.8l1-12.2" />
+  </svg>
+);
+

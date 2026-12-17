@@ -1,5 +1,7 @@
 use std::sync::Mutex;
-use tauri::{Emitter, Manager, State};
+#[cfg(desktop)]
+use tauri::{Emitter, Manager};
+use tauri::State;
 
 #[cfg(desktop)]
 mod mpv_player;
@@ -7,6 +9,10 @@ mod mpv_player;
 use mpv_player::*;
 #[cfg(desktop)]
 mod tray;
+#[cfg(desktop)]
+mod ffmpeg_converter;
+#[cfg(desktop)]
+use ffmpeg_converter::{FfmpegState, ffmpeg_cancel, ffmpeg_convert_batch, ffmpeg_is_available};
 
 struct PendingFiles(Mutex<Vec<String>>);
 
@@ -96,9 +102,26 @@ fn mpv_stop() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(desktop))]
+#[tauri::command]
+fn ffmpeg_is_available() -> bool {
+    false
+}
+
+#[cfg(not(desktop))]
+#[tauri::command]
+fn ffmpeg_cancel() {}
+
+#[cfg(not(desktop))]
+#[tauri::command]
+async fn ffmpeg_convert_batch() -> Result<serde_json::Value, String> {
+    Err("Native FFmpeg CLI is only available on desktop".to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let raw_args: Vec<String> = std::env::args().collect();
+    #[cfg(desktop)]
     let started_in_tray = raw_args.iter().any(|a| a == "--autostart");
     let initial_files = extract_media_args(&raw_args);
 
@@ -110,6 +133,7 @@ pub fn run() {
     {
         builder = builder
             .manage(mpv_player::MpvState::new())
+            .manage(FfmpegState::new())
             .plugin(tauri_plugin_autostart::init(
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                 Some(vec!["--autostart"]),
@@ -195,6 +219,9 @@ pub fn run() {
             mpv_set_loop,
             mpv_set_compressor,
             mpv_stop,
+            ffmpeg_is_available,
+            ffmpeg_convert_batch,
+            ffmpeg_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

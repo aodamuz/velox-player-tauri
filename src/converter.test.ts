@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildFfmpegArgs,
+  buildOutputFilename,
+  clampContextMenuPosition,
+  getAvailableFormatsForItems,
+  resolveContextTarget,
+} from './converter';
+
+const videoItem = { id: 'path::C:/vid.mkv', title: 'vid.mkv', isAudio: false };
+const audioItem = { id: 'path::C:/song.wav', title: 'song.wav', isAudio: true };
+const audioItem2 = { id: 'path::C:/voice.ogg', title: 'voice.ogg', isAudio: true };
+
+test('getAvailableFormatsForItems restricts audio-only items to audio formats', () => {
+  const audioOnly = getAvailableFormatsForItems([audioItem, audioItem2]);
+  assert.ok(audioOnly.length > 0);
+  assert.equal(audioOnly.every((f) => f.kind === 'audio'), true);
+  assert.equal(audioOnly.some((f) => f.id === 'mp3'), true);
+  assert.equal(audioOnly.some((f) => f.id === 'mp4'), false);
+
+  const withVideo = getAvailableFormatsForItems([audioItem, videoItem]);
+  assert.equal(withVideo.some((f) => f.id === 'mp4'), true);
+  assert.equal(withVideo.some((f) => f.id === 'mkv'), true);
+  assert.equal(withVideo.some((f) => f.id === 'mp3'), true);
+
+  assert.deepEqual(getAvailableFormatsForItems([]), []);
+});
+
+test('resolveContextTarget targets clicked history item over everything else', () => {
+  const res = resolveContextTarget({
+    zone: 'history-item',
+    clickedHistoryId: audioItem.id,
+    currentItem: videoItem,
+    history: [videoItem, audioItem, audioItem2],
+    selectedHistoryIds: [audioItem2.id],
+  });
+  assert.equal(res.mode, 'history-item');
+  assert.deepEqual(res.items, [audioItem]);
+});
+
+test('resolveContextTarget targets current playing file when right-clicking player', () => {
+  const res = resolveContextTarget({
+    zone: 'player',
+    currentItem: videoItem,
+    history: [videoItem, audioItem],
+    selectedHistoryIds: [audioItem.id],
+  });
+  assert.equal(res.mode, 'current');
+  assert.deepEqual(res.items, [videoItem]);
+});
+
+test('resolveContextTarget falls back to selected history items or all history when outside files', () => {
+  const withSelection = resolveContextTarget({
+    zone: 'history-empty',
+    currentItem: videoItem,
+    history: [videoItem, audioItem, audioItem2],
+    selectedHistoryIds: [audioItem.id, audioItem2.id],
+  });
+  assert.equal(withSelection.mode, 'selected-history');
+  assert.deepEqual(withSelection.items, [audioItem, audioItem2]);
+
+  const withoutSelection = resolveContextTarget({
+    zone: 'stage-empty',
+    currentItem: null,
+    history: [videoItem, audioItem],
+    selectedHistoryIds: [],
+  });
+  assert.equal(withoutSelection.mode, 'all-history');
+  assert.deepEqual(withoutSelection.items, [videoItem, audioItem]);
+
+  const idlePlayerClick = resolveContextTarget({
+    zone: 'player',
+    currentItem: null,
+    history: [videoItem],
+    selectedHistoryIds: [],
+  });
+  assert.equal(idlePlayerClick.mode, 'all-history');
+  assert.deepEqual(idlePlayerClick.items, [videoItem]);
+});
+
+test('buildOutputFilename preserves stem and avoids self-overwrite', () => {
+  assert.equal(buildOutputFilename('C:\\Media\\clip.mkv', 'mp4'), 'clip.mp4');
+  assert.equal(buildOutputFilename('/home/user/track.mp3', 'wav'), 'track.wav');
+  assert.equal(buildOutputFilename('movie.mp4', 'mp4'), 'movie_convertido.mp4');
+});
+
+test('buildFfmpegArgs strips video when extracting audio from video', () => {
+  const extractArgs = buildFfmpegArgs('input.mkv', 'output.mp3', 'mp3', false);
+  assert.equal(extractArgs.includes('-vn'), true);
+  assert.equal(extractArgs.includes('libmp3lame'), true);
+
+  const audioToAudioArgs = buildFfmpegArgs('input.wav', 'output.mp3', 'mp3', true);
+  assert.equal(audioToAudioArgs.includes('-vn'), false);
+
+  const mp4Args = buildFfmpegArgs('input.mkv', 'output.mp4', 'mp4', false);
+  assert.equal(mp4Args.includes('libx264'), true);
+  assert.equal(mp4Args.includes('+faststart'), true);
+});
+
+test('clampContextMenuPosition keeps menu inside viewport and flips submenu near right edge', () => {
+  const normal = clampContextMenuPosition(100, 120, 220, 160, 1280, 720);
+  assert.deepEqual(normal, { x: 100, y: 120, openSubmenuLeft: false });
+
+  const nearBottomRight = clampContextMenuPosition(1250, 700, 220, 160, 1280, 720);
+  assert.equal(nearBottomRight.x, 1280 - 220 - 8);
+  assert.equal(nearBottomRight.y, 720 - 160 - 8);
+  assert.equal(nearBottomRight.openSubmenuLeft, true);
+});

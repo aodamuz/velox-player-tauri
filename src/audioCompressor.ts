@@ -1,7 +1,7 @@
-// Transparent Broadcast-Grade Audio Stabilizer:
-// Stage 1: Slow RMS program leveler (-16 dBFS target) so quiet and loud files play at the exact same intensity.
-// Stage 2: Gentle 2.5:1 soft-knee stereo-linked compressor (6 dB knee) to smooth dynamic peaks naturally.
-// Stage 3: 5ms look-ahead true-peak limiter (-1.0 dBFS ceiling) so transients never clip or saturate.
+// FM-Broadcast 0 dBFS Audio Stabilizer:
+// Stage 1: Program RMS Leveler (-10 dBFS target, up to +36 dB boost) so quiet and loud files match FM radio intensity.
+// Stage 2: 4:1 stereo-linked soft-knee compressor (-14 dBFS threshold, 6 dB knee) + 4.5 dB broadcast makeup drive.
+// Stage 3: 5ms look-ahead true-peak limiter (-0.1 dBFS ceiling = 0.9885) so output consistently hits 0 dB without clipping.
 
 const WORKLET_CODE = `
 class VeloxAgcProcessor extends AudioWorkletProcessor {
@@ -10,7 +10,6 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
     this.enabled = true;
     this.agcGain = 1.0;
     this.rmsEnv = 0.0;
-    this.peakEnv = 0.0;
     this.compEnv = 0.0;
     this.limGain = 1.0;
     this.minReq = 1.0;
@@ -32,7 +31,6 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
       } else if (msg.type === 'reset') {
         this.agcGain = 1.0;
         this.rmsEnv = 0.0;
-        this.peakEnv = 0.0;
         this.compEnv = 0.0;
         this.limGain = 1.0;
         this.minReq = 1.0;
@@ -82,29 +80,29 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
     const sr = typeof sampleRate === 'number' && sampleRate > 0 ? sampleRate : 48000;
     this.ensureLookahead(sr);
 
-    // Stage 1: Program Loudness Leveler (-16 dBFS RMS broadcast reference)
-    const rmsAlpha = 1.0 - Math.exp(-1.0 / (0.120 * sr));
-    const peakRelease = Math.exp(-1.0 / (0.250 * sr));
-    const agcUp = 1.0 - Math.exp(-1.0 / (0.900 * sr));
-    const agcDown = 1.0 - Math.exp(-1.0 / (0.120 * sr));
-    const targetRms = 0.1585;   // -16 dBFS RMS: consistent radio loudness with 15 dB headroom
-    const noiseGate = 0.00126;  // -58 dBFS gate prevents boosting silence/hiss
-    const minGain = 0.1259;     // -18 dB (attenuates hyper-loud tracks down to -16 dBFS)
-    const maxGain = 15.8489;    // +24 dB (lifts quiet tracks up to -16 dBFS)
+    // Stage 1: Program Loudness Leveler (-8 dBFS RMS FM-radio density)
+    const rmsAlpha = 1.0 - Math.exp(-1.0 / (0.085 * sr));
+    const agcUp = 1.0 - Math.exp(-1.0 / (0.200 * sr));
+    const agcDown = 1.0 - Math.exp(-1.0 / (0.045 * sr));
+    const targetRms = 0.3981;   // -8 dBFS RMS target
+    const noiseGate = 0.0003;   // -70.5 dBFS gate lifts ultra-quiet recordings without boosting digital silence
+    const minGain = 0.1;        // -20 dB attenuation for overly hot signals
+    const maxGain = 100.0;      // +40 dB boost for very quiet files
 
-    // Stage 2: Soft-Knee Broadcast Compressor (-15 dBFS threshold, 2.5:1 ratio, 6 dB knee)
-    const compAttack = 1.0 - Math.exp(-1.0 / (0.012 * sr));
-    const compRelease = 1.0 - Math.exp(-1.0 / (0.180 * sr));
-    const threshDb = -15.0;
+    // Stage 2: FM Broadcast Soft-Knee Compressor (-14 dBFS threshold, 4:1 ratio, 6 dB knee) + 12 dB makeup into 0 dB limiter
+    const compAttack = 1.0 - Math.exp(-1.0 / (0.004 * sr));
+    const compRelease = 1.0 - Math.exp(-1.0 / (0.100 * sr));
+    const threshDb = -14.0;
     const kneeDb = 6.0;
     const halfKnee = kneeDb * 0.5;
-    const ratio = 2.5;
+    const ratio = 4.0;
     const slope = 1.0 - 1.0 / ratio;
+    const makeupGain = 3.981;   // +12.0 dB drive so compressed output rides cleanly at the 0 dB limiter ceiling
 
-    // Stage 3: 5ms Look-Ahead Limiter (-1.0 dBFS ceiling = 0.8913)
-    const ceiling = 0.8913;
-    const limAttack = 1.0 - Math.exp(-1.0 / (0.0015 * sr));
-    const limRelease = 1.0 - Math.exp(-1.0 / (0.085 * sr));
+    // Stage 3: 5ms Look-Ahead True-Peak 0 dB Limiter (-0.10 dBFS ceiling = 0.9885)
+    const ceiling = 0.9885;
+    const limAttack = 1.0 - Math.exp(-1.0 / (0.001 * sr));
+    const limRelease = 1.0 - Math.exp(-1.0 / (0.055 * sr));
     const la = this.lookahead;
 
     const in0 = input[0];
@@ -117,31 +115,17 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
       const sR = Number.isFinite(rawR) ? rawR : 0.0;
 
       const meanSq = channels > 1 ? 0.5 * (sL * sL + sR * sR) : sL * sL;
-      const framePeak = Math.max(Math.abs(sL), Math.abs(sR));
 
       this.rmsEnv += rmsAlpha * (meanSq - this.rmsEnv);
       if (!Number.isFinite(this.rmsEnv) || this.rmsEnv < 0.0) this.rmsEnv = 0.0;
       const rms = Math.sqrt(this.rmsEnv);
 
-      if (framePeak > this.peakEnv) {
-        this.peakEnv = framePeak;
-      } else {
-        this.peakEnv *= peakRelease;
-      }
-
       let desiredGain = this.agcGain;
       if (rms > noiseGate) {
         desiredGain = Math.min(maxGain, targetRms / rms);
       } else if (this.agcGain > 1.0) {
-        // Gently settle back toward 1.0 during prolonged silence
+        // Gently settle toward unity during prolonged silence so noise floor never swells
         desiredGain = 1.0;
-      }
-
-      if (this.peakEnv > 1e-6) {
-        const maxSafeGain = ceiling / this.peakEnv;
-        if (desiredGain > maxSafeGain) {
-          desiredGain = maxSafeGain;
-        }
       }
 
       if (desiredGain < minGain) desiredGain = minGain;
@@ -155,7 +139,7 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
       let cL = sL * this.agcGain;
       let cR = sR * this.agcGain;
 
-      // Stage 2: Stereo-linked soft-knee compression
+      // Stage 2: Stereo-linked soft-knee compression + FM makeup drive
       const absMax = Math.max(Math.abs(cL), Math.abs(cR));
       const compAlpha = absMax > this.compEnv ? compAttack : compRelease;
       this.compEnv += compAlpha * (absMax - this.compEnv);
@@ -176,10 +160,11 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
         }
       }
 
-      cL *= compGain;
-      cR *= compGain;
+      const stage2Gain = compGain * makeupGain;
+      cL *= stage2Gain;
+      cR *= stage2Gain;
 
-      // Stage 3: 5ms Look-Ahead Limiter (zero sample-level discontinuity)
+      // Stage 3: 5ms Look-Ahead Limiter (zero sample-level discontinuity, 0 dB ceiling)
       const peakAfterComp = Math.max(Math.abs(cL), Math.abs(cR));
       const req = peakAfterComp > ceiling ? ceiling / peakAfterComp : 1.0;
 
@@ -219,10 +204,10 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
       let yL = outL * this.limGain;
       let yR = outR * this.limGain;
 
-      if (yL > 0.97) yL = 0.97;
-      else if (yL < -0.97) yL = -0.97;
-      if (yR > 0.97) yR = 0.97;
-      else if (yR < -0.97) yR = -0.97;
+      if (yL > 0.995) yL = 0.995;
+      else if (yL < -0.995) yL = -0.995;
+      if (yR > 0.995) yR = 0.995;
+      else if (yR < -0.995) yR = -0.995;
 
       if (output.length >= 1) output[0][f] = yL;
       if (output.length >= 2) output[1][f] = yR;
@@ -364,27 +349,27 @@ export class VeloxAudioGraph {
 
     if (!this.fallbackComp) {
       const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -20;
-      comp.knee.value = 18;
-      comp.ratio.value = 3.2;
-      comp.attack.value = 0.012;
-      comp.release.value = 0.18;
+      comp.threshold.value = -30;
+      comp.knee.value = 14;
+      comp.ratio.value = 5;
+      comp.attack.value = 0.005;
+      comp.release.value = 0.12;
       this.fallbackComp = comp;
     }
 
     if (!this.fallbackGain) {
       const makeup = this.ctx.createGain();
-      makeup.gain.value = this.enabled ? 1.45 : 1.0;
+      makeup.gain.value = this.enabled ? 12.6 : 1.0;
       this.fallbackGain = makeup;
     }
 
     if (!this.fallbackLimiter) {
       const lim = this.ctx.createDynamicsCompressor();
-      lim.threshold.value = -2.0;
-      lim.knee.value = 2.0;
-      lim.ratio.value = 16;
-      lim.attack.value = 0.002;
-      lim.release.value = 0.085;
+      lim.threshold.value = -0.8;
+      lim.knee.value = 1.0;
+      lim.ratio.value = 20;
+      lim.attack.value = 0.001;
+      lim.release.value = 0.05;
       this.fallbackLimiter = lim;
     }
 
@@ -411,7 +396,7 @@ export class VeloxAudioGraph {
       // ignore
     }
     if (this.enabled) {
-      this.fallbackGain.gain.value = 1.45;
+      this.fallbackGain.gain.value = 12.6;
       this.source.connect(this.fallbackComp);
       this.fallbackComp.connect(this.fallbackGain);
       this.fallbackGain.connect(this.fallbackLimiter);

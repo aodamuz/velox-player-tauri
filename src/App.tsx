@@ -9,6 +9,8 @@ import { isTauri } from '@tauri-apps/api/core';
 import { VeloxAudioGraph } from './audioCompressor';
 import veloxLogo from './assets/logo.webp';
 import { AudioVisualizer } from './components/AudioVisualizer';
+import { ContextMenu, ContextMenuState } from './components/ContextMenu';
+import { ConversionPanel } from './components/ConversionPanel';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import {
   CompressorIcon,
@@ -24,6 +26,18 @@ import {
   SpeakerIcon,
 } from './components/Icons';
 import { SeekBar } from './components/SeekBar';
+import {
+  ContextZone,
+  ConversionFormatId,
+  ConvertSourceRef,
+  resolveContextTarget,
+} from './converter';
+import {
+  ConversionController,
+  ConversionProgressState,
+  ConversionSourceItem,
+  startConversionBatch,
+} from './ffmpegRunner';
 import {
   detectMpvBackend,
   listenMpvState,
@@ -105,8 +119,13 @@ export function App() {
   const [fullscreen, setFullscreen] = useState<boolean>(false);
 
   const [history, setHistory] = useState<HistoryEntry[]>(initialPrefs.history);
+  const [selectedHistoryIds, setSelectedHistoryIds] = useState<Set<string>>(() => new Set());
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const drawerLeaveTimerRef = useRef<number | null>(null);
+
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [conversionState, setConversionState] = useState<ConversionProgressState | null>(null);
+  const conversionCtrlRef = useRef<ConversionController | null>(null);
 
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const hideControlsTimerRef = useRef<number | null>(null);
@@ -390,6 +409,7 @@ export function App() {
     setFullscreen(idle.fullscreen);
     setOsdVisible(idle.osdVisible);
     setOsdText(idle.osdText);
+    setContextMenu(null);
     setIsDragOver(false);
     setControlsVisible(true);
   }, []);
@@ -600,6 +620,116 @@ export function App() {
       void openFilePicker();
     },
     [playlist, selectPlaylistIndex, showOsd, bumpControlsActivity, openFilePicker, loadPaths],
+  );
+
+  const toggleSelectHistoryItem = useCallback((id: string) => {
+    setSelectedHistoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSelectAllHistory = useCallback(() => {
+    setSelectedHistoryIds((prev) => {
+      const allSelected = history.length > 0 && history.every((h) => prev.has(h.id));
+      if (allSelected) {
+        return new Set();
+      }
+      return new Set(history.map((h) => h.id));
+    });
+  }, [history]);
+
+  const clearHistorySelection = useCallback(() => {
+    setSelectedHistoryIds(new Set());
+  }, []);
+
+  const removeHistoryItem = useCallback((id: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== id));
+    setSelectedHistoryIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const openContextMenuAt = useCallback(
+    (x: number, y: number, zone: ContextZone, clickedHistoryId?: string) => {
+      bumpControlsActivity();
+      const target = resolveContextTarget({
+        zone,
+        clickedHistoryId,
+        currentItem,
+        history,
+        selectedHistoryIds: Array.from(selectedHistoryIds),
+      });
+      setContextMenu({
+        x,
+        y,
+        target,
+        clickedHistorySelected: clickedHistoryId
+          ? selectedHistoryIds.has(clickedHistoryId)
+          : undefined,
+      });
+    },
+    [bumpControlsActivity, currentItem, history, selectedHistoryIds],
+  );
+
+  const handleStartConversion = useCallback(
+    (items: ConvertSourceRef[], format: ConversionFormatId) => {
+      if (
+        conversionState &&
+        (conversionState.status === 'loading' || conversionState.status === 'converting')
+      ) {
+        showOsd('Ya hay una conversión en curso');
+        return;
+      }
+
+      const sources: ConversionSourceItem[] = items.map((item) => {
+        if (currentItem && currentItem.id === item.id) {
+          return {
+            id: currentItem.id,
+            title: currentItem.title,
+            isAudio: currentItem.isAudio,
+            file: currentItem.file,
+            path: currentItem.path,
+            url: currentItem.url,
+          };
+        }
+        const cached = sessionFilesRef.current.get(item.id);
+        if (cached) {
+          return {
+            id: cached.id,
+            title: cached.title,
+            isAudio: cached.isAudio,
+            file: cached.file,
+            path: cached.path,
+            url: cached.url,
+          };
+        }
+        return {
+          id: item.id,
+          title: item.title,
+          isAudio: item.isAudio,
+          path: resolveHistoryEntryPath(item.id) ?? undefined,
+        };
+      });
+
+      conversionCtrlRef.current = startConversionBatch(sources, format, (nextState) => {
+        setConversionState(nextState);
+        if (nextState.status === 'done') {
+          showOsd(nextState.message || 'Conversión completada');
+        } else if (nextState.status === 'error') {
+          showOsd('Error en la conversión');
+        }
+      });
+    },
+    [conversionState, currentItem, showOsd],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -952,16 +1082,23 @@ export function App() {
     draggingSeek ||
     draggingVolume ||
     drawerOpen ||
+    Boolean(contextMenu) ||
     controlsVisible;
 
-  const hideCursor = hasVideo && isPlaying && !showControls && !drawerOpen;
+  const hideCursor =
+    hasVideo && isPlaying && !showControls && !drawerOpen && !contextMenu;
   const volPct = muted ? 0 : Math.min(100, Math.max(0, volume * 100));
+  const selectedCount = history.filter((h) => selectedHistoryIds.has(h.id)).length;
 
   return (
     <div
       ref={containerRef}
       onMouseMove={handleStageMouseMove}
       onWheel={handleStageWheel}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenuAt(e.clientX, e.clientY, hasSource ? 'player' : 'stage-empty');
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragOver(true);
@@ -1113,9 +1250,47 @@ export function App() {
         <HistoryDrawer
           history={history}
           currentItemId={currentItem?.id ?? null}
+          selectedIds={selectedHistoryIds}
           onSelectEntry={openHistoryEntry}
+          onToggleSelected={toggleSelectHistoryItem}
+          onToggleSelectAll={toggleSelectAllHistory}
+          onContextMenuItem={(e, entry) =>
+            openContextMenuAt(e.clientX, e.clientY, 'history-item', entry.id)
+          }
+          onContextMenuDrawer={(e) =>
+            openContextMenuAt(e.clientX, e.clientY, 'history-empty')
+          }
           onMouseEnter={handleDrawerEnter}
           onMouseLeave={handleDrawerLeave}
+        />
+      )}
+
+      {/* Custom Context Menu */}
+      {contextMenu && (
+        <ContextMenu
+          menu={contextMenu}
+          isPlaying={isPlaying}
+          selectedCount={selectedCount}
+          onClose={() => setContextMenu(null)}
+          onTogglePlayPause={() => handleAction({ type: 'TogglePlayPause' })}
+          onOpenFile={() => void openFilePicker()}
+          onPlayHistoryItem={(id) => {
+            const entry = history.find((h) => h.id === id);
+            if (entry) openHistoryEntry(entry);
+          }}
+          onToggleSelectHistoryItem={toggleSelectHistoryItem}
+          onRemoveHistoryItem={removeHistoryItem}
+          onClearSelection={clearHistorySelection}
+          onConvert={handleStartConversion}
+        />
+      )}
+
+      {/* FFmpeg Conversion Progress Panel */}
+      {conversionState && (
+        <ConversionPanel
+          state={conversionState}
+          onCancel={() => conversionCtrlRef.current?.cancel()}
+          onDismiss={() => setConversionState(null)}
         />
       )}
 

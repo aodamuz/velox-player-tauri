@@ -6,6 +6,10 @@ const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
   plugins: [preact({ reactAliasesEnabled: false }), tailwindcss()],
+  optimizeDeps: {
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+  },
+  assetsInclude: ['**/*.wasm'],
   clearScreen: false,
   envPrefix: ['VITE_', 'TAURI_ENV_'],
   build: {
