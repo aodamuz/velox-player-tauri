@@ -167,6 +167,33 @@ cd "mpv-${MPV_VER#v}"
 # FFmpeg 7.1 removed AV_OPT_TYPE_CHANNEL_LAYOUT in favor of AV_OPT_TYPE_CHLAYOUT
 sed -i 's/AV_OPT_TYPE_CHANNEL_LAYOUT/AV_OPT_TYPE_CHLAYOUT/g' filters/f_lavfi.c
 
+# Static libplacebo and libgraphite2 contain C++ object files; enable cpp at project()
+# and link libmpv with g++ so -static-libstdc++ and -static-libgcc resolve symbols
+# after all static archives.
+PYTHON_BIN="$(command -v python3 || command -v python)"
+"${PYTHON_BIN}" - <<'PY'
+from pathlib import Path
+import re
+
+p = Path("meson.build")
+txt = p.read_text(encoding="utf-8")
+
+proj_pattern = r"(project\(\s*'mpv'\s*,\s*)'c'(\s*,)"
+txt, n_proj = re.subn(proj_pattern, r"\1['c', 'cpp']\2", txt, count=1)
+assert n_proj == 1, "Could not add 'cpp' to project('mpv', ...) in meson.build"
+
+lib_pattern = r"^([ \t]*)(libmpv\s*=\s*(?:shared_)?library\(\s*'mpv'\s*,\s*sources\s*,)"
+m = re.search(lib_pattern, txt, flags=re.MULTILINE)
+assert m, "Could not locate libmpv library('mpv', sources, ...) target in meson.build"
+
+indent = m.group(1)
+replacement = f"{m.group(0)}\n{indent}    link_language: 'cpp',"
+txt, n_lib = re.subn(lib_pattern, replacement, txt, count=1, flags=re.MULTILINE)
+assert n_lib == 1, "Expected exactly one libmpv target replacement in meson.build"
+
+p.write_text(txt, encoding="utf-8")
+PY
+
 MPV_OPTS=(
   --prefix="${PREFIX_MIXED}"
   --buildtype=minsize
