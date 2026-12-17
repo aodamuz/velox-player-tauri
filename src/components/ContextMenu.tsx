@@ -11,15 +11,19 @@ import { useContextMenuDismiss } from './context-menu/useContextMenuDismiss';
 export type { ContextMenuProps, ContextMenuState } from './context-menu/types';
 
 const ESTIMATED_MENU_WIDTH = 248;
-const ESTIMATED_MENU_HEIGHT = 196;
-const SUBMENU_WIDTH = 184;
+const ESTIMATED_MENU_HEIGHT = 272;
+const SUBMENU_WIDTH = 220;
 const VIEWPORT_PADDING = 8;
-const SUBMENU_FLIP_BOTTOM_THRESHOLD = 320;
+const SUBMENU_FLIP_BOTTOM_THRESHOLD = 430;
 
 export function ContextMenu({
   menu,
   isPlaying,
   selectedCount,
+  visualizerMode,
+  visualizerPalette,
+  visualizerSensitivity,
+  visualizerTitleVisible,
   onClose,
   onTogglePlayPause,
   onOpenFile,
@@ -28,6 +32,10 @@ export function ContextMenu({
   onRemoveHistoryItem,
   onClearSelection,
   onConvert,
+  onSelectVisualizerMode,
+  onSelectVisualizerPalette,
+  onSelectVisualizerSensitivity,
+  onToggleVisualizerTitle,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -118,6 +126,10 @@ export function ContextMenu({
         openSubmenuLeft={pos.openSubmenuLeft}
         openSubmenuUpward={pos.y > vh - SUBMENU_FLIP_BOTTOM_THRESHOLD}
         submenuResetKey={submenuResetKey}
+        visualizerMode={visualizerMode}
+        visualizerPalette={visualizerPalette}
+        visualizerSensitivity={visualizerSensitivity}
+        visualizerTitleVisible={visualizerTitleVisible}
         onRunAndClose={runAndClose}
         onTogglePlayPause={onTogglePlayPause}
         onOpenFile={onOpenFile}
@@ -126,6 +138,10 @@ export function ContextMenu({
         onRemoveHistoryItem={onRemoveHistoryItem}
         onClearSelection={onClearSelection}
         onConvert={onConvert}
+        onSelectVisualizerMode={onSelectVisualizerMode}
+        onSelectVisualizerPalette={onSelectVisualizerPalette}
+        onSelectVisualizerSensitivity={onSelectVisualizerSensitivity}
+        onToggleVisualizerTitle={onToggleVisualizerTitle}
       />
     </div>
   );

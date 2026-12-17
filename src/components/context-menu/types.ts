@@ -3,6 +3,7 @@ import type {
   ConvertSourceRef,
   ResolvedContextTarget,
 } from '../../converter';
+import type { PaletteId, SensitivityId, VisualizerMode } from '../visualizer/visualizerOptions';
 
 export interface ContextMenuState {
   x: number;
@@ -15,6 +16,10 @@ export interface ContextMenuProps {
   menu: ContextMenuState;
   isPlaying: boolean;
   selectedCount: number;
+  visualizerMode: VisualizerMode;
+  visualizerPalette: PaletteId;
+  visualizerSensitivity: SensitivityId;
+  visualizerTitleVisible: boolean;
   onClose: () => void;
   onTogglePlayPause: () => void;
   onOpenFile: () => void;
@@ -23,4 +28,8 @@ export interface ContextMenuProps {
   onRemoveHistoryItem: (id: string) => void;
   onClearSelection: () => void;
   onConvert: (items: ConvertSourceRef[], format: ConversionFormatId) => void;
+  onSelectVisualizerMode: (mode: VisualizerMode) => void;
+  onSelectVisualizerPalette: (palette: PaletteId) => void;
+  onSelectVisualizerSensitivity: (sensitivity: SensitivityId) => void;
+  onToggleVisualizerTitle: () => void;
 }

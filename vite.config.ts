@@ -23,12 +23,22 @@ export default defineConfig({
             {
               name: 'preact-vendor',
               test: /node_modules[\\/]preact/,
+              priority: 4,
+            },
+            {
+              name: 'three-vendor',
+              test: /node_modules[\\/]three/,
               priority: 3,
+            },
+            {
+              name: 'gsap-vendor',
+              test: /node_modules[\\/]gsap/,
+              priority: 2,
             },
             {
               name: 'tauri-vendor',
               test: /node_modules[\\/]@tauri-apps/,
-              priority: 2,
+              priority: 1,
             },
           ],
         },

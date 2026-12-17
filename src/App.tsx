@@ -6,12 +6,13 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isTauri } from '@tauri-apps/api/core';
 import { VeloxAudioGraph } from './audioCompressor';
-import { AudioVisualizer } from './components/AudioVisualizer';
 import { ContextMenu, ContextMenuState } from './components/ContextMenu';
 import { ConversionPanel } from './components/ConversionPanel';
 import { EmptyStage } from './components/EmptyStage';
 import { HistoryDrawer } from './components/HistoryDrawer';
+import { LazyAudioVisualizer } from './components/LazyAudioVisualizer';
 import { PlayerControlBar } from './components/PlayerControlBar';
+import type { PaletteId, SensitivityId, VisualizerMode } from './components/visualizer/visualizerOptions';
 import {
   ContextZone,
   ConversionFormatId,
@@ -67,7 +68,8 @@ const OSD_DURATION_MS = 1350;
 const PERSIST_DEBOUNCE_MS = 250;
 
 export function App() {
-  const initialPrefs = useMemo(() => loadPersistedState(), []);
+  const isDesktopTauri = useMemo(() => isTauri(), []);
+  const initialPrefs = useMemo(() => loadPersistedState(isDesktopTauri), [isDesktopTauri]);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -114,7 +116,10 @@ export function App() {
   const conversionCtrlRef = useRef<ConversionController | null>(null);
 
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
+  const controlsVisibleRef = useRef<boolean>(true);
+  controlsVisibleRef.current = controlsVisible;
   const hideControlsTimerRef = useRef<number | null>(null);
+  const lastControlsBumpMsRef = useRef<number>(0);
   const [draggingSeek, setDraggingSeek] = useState<boolean>(false);
   const [draggingVolume, setDraggingVolume] = useState<boolean>(false);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
@@ -126,6 +131,11 @@ export function App() {
   const [isMpvMode, setIsMpvMode] = useState<boolean>(false);
   const isMpvModeRef = useRef<boolean>(false);
   isMpvModeRef.current = isMpvMode;
+
+  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('orbital');
+  const [visualizerPalette, setVisualizerPalette] = useState<PaletteId>('cobalt');
+  const [visualizerSensitivity, setVisualizerSensitivity] = useState<SensitivityId>('high');
+  const [visualizerTitleVisible, setVisualizerTitleVisible] = useState<boolean>(true);
 
   const currentItem = playlist[currentIndex] ?? null;
   const hasSource = currentItem !== null;
@@ -150,16 +160,16 @@ export function App() {
     }
     dirtyPersistRef.current = true;
     const timer = window.setTimeout(() => {
-      savePersistedState(latestStateRef.current);
+      savePersistedState(latestStateRef.current, isDesktopTauri);
       dirtyPersistRef.current = false;
     }, PERSIST_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [volume, muted, compressorEnabled, history]);
+  }, [volume, muted, compressorEnabled, isDesktopTauri, ...(isDesktopTauri ? [history] : [])]);
 
   useEffect(() => {
     const flush = () => {
       if (!dirtyPersistRef.current) return;
-      savePersistedState(latestStateRef.current);
+      savePersistedState(latestStateRef.current, isDesktopTauri);
       dirtyPersistRef.current = false;
     };
     window.addEventListener('pagehide', flush);
@@ -167,7 +177,7 @@ export function App() {
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, []);
+  }, [isDesktopTauri]);
 
   // Unlock/resume Web Audio synchronously on any user gesture, then unregister once running
   useEffect(() => {
@@ -215,11 +225,20 @@ export function App() {
   }, []);
 
   const bumpControlsActivity = useCallback(() => {
-    setControlsVisible(true);
+    const now = performance.now();
+    if (controlsVisibleRef.current && now - lastControlsBumpMsRef.current < 120) {
+      return;
+    }
+    lastControlsBumpMsRef.current = now;
+    if (!controlsVisibleRef.current) {
+      controlsVisibleRef.current = true;
+      setControlsVisible(true);
+    }
     if (hideControlsTimerRef.current !== null) {
       window.clearTimeout(hideControlsTimerRef.current);
     }
     hideControlsTimerRef.current = window.setTimeout(() => {
+      controlsVisibleRef.current = false;
       setControlsVisible(false);
     }, CONTROLS_HIDE_DELAY_MS);
   }, []);
@@ -758,9 +777,32 @@ export function App() {
     [conversionState, currentItem, showOsd],
   );
 
+  const actionStateRef = useRef({
+    currentIndex,
+    duration,
+    fullscreen,
+    hasSource,
+    hasVideo,
+    isMpvMode,
+    isPlaying,
+    muted,
+    playlistLength: playlist.length,
+  });
+  actionStateRef.current = {
+    currentIndex,
+    duration,
+    fullscreen,
+    hasSource,
+    hasVideo,
+    isMpvMode,
+    isPlaying,
+    muted,
+    playlistLength: playlist.length,
+  };
+
   const toggleFullscreen = useCallback(async () => {
-    if (isTauri()) {
-      const next = !fullscreen;
+    if (isDesktopTauri) {
+      const next = !actionStateRef.current.fullscreen;
       const ok = await setNativeFullscreen(next);
       if (ok) {
         setFullscreen(next);
@@ -776,25 +818,26 @@ export function App() {
     } catch {
       // Ignore fullscreen denial in restricted iframes
     }
-  }, [fullscreen]);
+  }, [isDesktopTauri]);
 
   const handleAction = useCallback(
     (action: PlayerAction) => {
       bumpControlsActivity();
       const el = videoRef.current;
+      const snap = actionStateRef.current;
 
-      if (!isMpvMode) {
+      if (!snap.isMpvMode) {
         audioGraphRef.current?.unlock();
       }
 
       switch (action.type) {
         case 'TogglePlayPause': {
-          if (!hasSource) {
+          if (!snap.hasSource) {
             void openFilePicker();
             return;
           }
-          if (isMpvMode) {
-            const next = !isPlaying;
+          if (snap.isMpvMode) {
+            const next = !snap.isPlaying;
             void mpvApi.playPause(next);
             setIsPlaying(next);
             showOsd(next ? 'Reproduciendo' : 'Pausa');
@@ -814,9 +857,9 @@ export function App() {
           break;
         }
         case 'SeekRelative': {
-          if (!hasSource) return;
+          if (!snap.hasSource) return;
           const { currentTime: nowTime, duration: nowDuration } = playbackClockRef.current;
-          if (isMpvMode) {
+          if (snap.isMpvMode) {
             const target = Math.max(0, Math.min(nowDuration || Infinity, nowTime + action.delta));
             void mpvApi.seek(action.delta, true);
             setCurrentTime(target);
@@ -834,9 +877,9 @@ export function App() {
           break;
         }
         case 'SeekPercent': {
-          if (!hasSource) return;
+          if (!snap.hasSource) return;
           const { duration: nowDuration } = playbackClockRef.current;
-          if (isMpvMode) {
+          if (snap.isMpvMode) {
             if (nowDuration > 0) {
               const target = nowDuration * (action.percent / 100);
               void mpvApi.seek(target, false);
@@ -856,8 +899,8 @@ export function App() {
           break;
         }
         case 'FrameStep': {
-          if (!hasVideo) return;
-          if (isMpvMode) {
+          if (!snap.hasVideo) return;
+          if (snap.isMpvMode) {
             void mpvApi.frameStep(action.forward);
             setIsPlaying(false);
             showOsd(action.forward ? 'Cuadro +1' : 'Cuadro -1');
@@ -869,7 +912,7 @@ export function App() {
             setIsPlaying(false);
           }
           const step = action.forward ? 1 / 30 : -1 / 30;
-          const dur = Number.isFinite(el.duration) ? el.duration : duration;
+          const dur = Number.isFinite(el.duration) ? el.duration : snap.duration;
           const target = Math.max(0, Math.min(dur || Infinity, el.currentTime + step));
           el.currentTime = target;
           setCurrentTime(target);
@@ -879,7 +922,7 @@ export function App() {
         case 'AdjustVolume': {
           setVolume((prev) => {
             const next = Math.min(1, Math.max(0, prev + action.delta));
-            if (muted && next > 0) setMuted(false);
+            if (actionStateRef.current.muted && next > 0) setMuted(false);
             showOsd(`Volumen ${Math.round(next * 100)}%`);
             return next;
           });
@@ -914,7 +957,7 @@ export function App() {
           break;
         }
         case 'ExitFullscreen': {
-          if (isTauri() && fullscreen) {
+          if (isDesktopTauri && snap.fullscreen) {
             void setNativeFullscreen(false).then((ok) => {
               if (ok) setFullscreen(false);
             });
@@ -939,20 +982,21 @@ export function App() {
           break;
         }
         case 'NextTrack': {
-          if (playlist.length <= 1) {
+          if (snap.playlistLength <= 1) {
             showOsd('Fin de la carpeta');
             return;
           }
-          const nextIdx = (currentIndex + 1) % playlist.length;
+          const nextIdx = (snap.currentIndex + 1) % snap.playlistLength;
           selectPlaylistIndex(nextIdx);
           break;
         }
         case 'PrevTrack': {
-          if (playlist.length <= 1) {
+          if (snap.playlistLength <= 1) {
             showOsd('Inicio de la carpeta');
             return;
           }
-          const prevIdx = currentIndex === 0 ? playlist.length - 1 : currentIndex - 1;
+          const prevIdx =
+            snap.currentIndex === 0 ? snap.playlistLength - 1 : snap.currentIndex - 1;
           selectPlaylistIndex(prevIdx);
           break;
         }
@@ -972,15 +1016,8 @@ export function App() {
     },
     [
       bumpControlsActivity,
-      currentIndex,
-      fullscreen,
-      hasSource,
-      hasVideo,
-      isMpvMode,
-      isPlaying,
-      muted,
+      isDesktopTauri,
       openFilePicker,
-      playlist.length,
       selectPlaylistIndex,
       showOsd,
       toggleFullscreen,
@@ -1096,13 +1133,13 @@ export function App() {
     }
   };
 
-  const handleStagePrimaryClick = () => {
-    if (drawerOpen) {
+  const handleStagePrimaryClick = useCallback(() => {
+    if (drawerOpenRef.current) {
       setDrawerOpen(false);
     } else {
       handleAction({ type: 'TogglePlayPause' });
     }
-  };
+  }, [handleAction]);
 
   const showControls =
     !hasSource ||
@@ -1116,7 +1153,10 @@ export function App() {
 
   const hideCursor =
     hasVideo && isPlaying && !showControls && !drawerOpen && !contextMenu;
-  const selectedCount = history.filter((h) => selectedHistoryIds.has(h.id)).length;
+  const selectedCount = useMemo(
+    () => history.filter((h) => selectedHistoryIds.has(h.id)).length,
+    [history, selectedHistoryIds],
+  );
 
   return (
     <div
@@ -1246,9 +1286,9 @@ export function App() {
         </header>
       )}
 
-      {/* Audio Stage */}
+      {/* Audio Stage (lazy-loaded to keep Three.js & GSAP out of initial bundle) */}
       {hasSource && !hasVideo && currentItem && (
-        <AudioVisualizer
+        <LazyAudioVisualizer
           isPlaying={isPlaying}
           title={currentItem.title}
           subtitle={
@@ -1256,6 +1296,10 @@ export function App() {
           }
           compressorEnabled={compressorEnabled}
           audioGraph={audioGraphRef.current}
+          mode={visualizerMode}
+          palette={visualizerPalette}
+          sensitivity={visualizerSensitivity}
+          titleVisible={visualizerTitleVisible}
           onClick={handleStagePrimaryClick}
         />
       )}
@@ -1305,6 +1349,10 @@ export function App() {
           menu={contextMenu}
           isPlaying={isPlaying}
           selectedCount={selectedCount}
+          visualizerMode={visualizerMode}
+          visualizerPalette={visualizerPalette}
+          visualizerSensitivity={visualizerSensitivity}
+          visualizerTitleVisible={visualizerTitleVisible}
           onClose={() => setContextMenu(null)}
           onTogglePlayPause={() => handleAction({ type: 'TogglePlayPause' })}
           onOpenFile={() => void openFilePicker()}
@@ -1316,6 +1364,22 @@ export function App() {
           onRemoveHistoryItem={removeHistoryItem}
           onClearSelection={clearHistorySelection}
           onConvert={handleStartConversion}
+          onSelectVisualizerMode={(m) => {
+            setVisualizerMode(m);
+            bumpControlsActivity();
+          }}
+          onSelectVisualizerPalette={(p) => {
+            setVisualizerPalette(p);
+            bumpControlsActivity();
+          }}
+          onSelectVisualizerSensitivity={(s) => {
+            setVisualizerSensitivity(s);
+            bumpControlsActivity();
+          }}
+          onToggleVisualizerTitle={() => {
+            setVisualizerTitleVisible((prev) => !prev);
+            bumpControlsActivity();
+          }}
         />
       )}
 

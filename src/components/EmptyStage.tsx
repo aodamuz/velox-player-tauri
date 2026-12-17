@@ -35,22 +35,23 @@ export function EmptyStage({
       <img
         src={veloxLogo}
         alt="Velox Player"
-        width={192}
-        height={192}
+        width={288}
+        height={288}
+        decoding="async"
         {...({ fetchpriority: 'high' } as Record<string, string>)}
         draggable={false}
-        className="relative w-40 sm:w-48 h-auto object-contain select-none"
+        className="relative w-56 sm:w-64 md:w-72 h-auto object-contain select-none"
       />
 
-      <h1 className="relative mt-4 text-2xl sm:text-3xl font-semibold tracking-[-0.01em] text-ink-bright text-balance">
+      <h1 className="relative mt-3 text-lg sm:text-xl font-semibold tracking-[-0.01em] text-ink-bright text-balance">
         Arrastra un video o audio
       </h1>
 
-      <p className="relative mt-2 max-w-md text-caption sm:text-sm text-ink-soft leading-relaxed">
+      <p className="relative mt-1.5 max-w-md text-caption sm:text-sm text-ink-soft leading-relaxed">
         Reproducción local sin latencia, compresor transparente de 0 dB y conversión directa.
       </p>
 
-      <div className="relative mt-6 flex flex-wrap items-center justify-center gap-3">
+      <div className="relative mt-5 flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
           onClick={onOpenFile}
@@ -74,13 +75,10 @@ export function EmptyStage({
       {recentItems.length > 0 ? (
         <section
           aria-label="Archivos recientes"
-          className="relative mt-8 w-full max-w-2xl text-left border-t border-border-subtle pt-5"
+          className="relative mt-7 w-full max-w-2xl text-left border-t border-border-subtle pt-5"
         >
           <div className="flex items-center justify-between px-1 mb-2.5">
             <h2 className="text-micro font-semibold text-ink-soft">Recientes</h2>
-            <span className="text-tiny text-ink-subtle tabular-nums">
-              Clic derecho para convertir
-            </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

@@ -1,11 +1,19 @@
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
   ConversionFormatId,
   ConversionFormatOption,
   ResolvedContextTarget,
 } from '../../converter';
 import { FolderOpenIcon, PauseIcon, PlayIcon, TrashIcon } from '../Icons';
+import type { PaletteId, SensitivityId, VisualizerMode } from '../visualizer/visualizerOptions';
 import { ContextMenuItem } from './ContextMenuItem';
 import { ConvertSubmenu } from './ConvertSubmenu';
+import { VisualizerSubmenu } from './VisualizerSubmenu';
+
+type SubmenuId = 'visualizer' | 'convert';
+
+const SUBMENU_CLOSE_GRACE_MS = 280;
+const SUBMENU_SWITCH_INTENT_MS = 150;
 
 interface ContextMenuActionsProps {
   target: ResolvedContextTarget;
@@ -17,6 +25,10 @@ interface ContextMenuActionsProps {
   openSubmenuLeft: boolean;
   openSubmenuUpward: boolean;
   submenuResetKey: string;
+  visualizerMode: VisualizerMode;
+  visualizerPalette: PaletteId;
+  visualizerSensitivity: SensitivityId;
+  visualizerTitleVisible: boolean;
   onRunAndClose: (action: () => void) => void;
   onTogglePlayPause: () => void;
   onOpenFile: () => void;
@@ -25,6 +37,10 @@ interface ContextMenuActionsProps {
   onRemoveHistoryItem: (id: string) => void;
   onClearSelection: () => void;
   onConvert: (items: ResolvedContextTarget['items'], format: ConversionFormatId) => void;
+  onSelectVisualizerMode: (mode: VisualizerMode) => void;
+  onSelectVisualizerPalette: (palette: PaletteId) => void;
+  onSelectVisualizerSensitivity: (sensitivity: SensitivityId) => void;
+  onToggleVisualizerTitle: () => void;
 }
 
 export function ContextMenuActions({
@@ -37,6 +53,10 @@ export function ContextMenuActions({
   openSubmenuLeft,
   openSubmenuUpward,
   submenuResetKey,
+  visualizerMode,
+  visualizerPalette,
+  visualizerSensitivity,
+  visualizerTitleVisible,
   onRunAndClose,
   onTogglePlayPause,
   onOpenFile,
@@ -45,10 +65,83 @@ export function ContextMenuActions({
   onRemoveHistoryItem,
   onClearSelection,
   onConvert,
+  onSelectVisualizerMode,
+  onSelectVisualizerPalette,
+  onSelectVisualizerSensitivity,
+  onToggleVisualizerTitle,
 }: ContextMenuActionsProps) {
   const historyItem = target.mode === 'history-item' ? target.items[0] : undefined;
+  const isCurrentAudio = target.mode === 'current' && Boolean(target.items[0]?.isAudio);
   const canClearSelection =
     (target.mode === 'selected-history' || target.mode === 'all-history') && selectedCount > 0;
+
+  const [openSubmenu, setOpenSubmenu] = useState<SubmenuId | null>(null);
+  const openSubmenuRef = useRef<SubmenuId | null>(null);
+  openSubmenuRef.current = openSubmenu;
+
+  const closeTimerRef = useRef<number | null>(null);
+  const switchTimerRef = useRef<number | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (switchTimerRef.current !== null) {
+      window.clearTimeout(switchTimerRef.current);
+      switchTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    clearTimers();
+    setOpenSubmenu(null);
+  }, [submenuResetKey, clearTimers]);
+
+  useEffect(() => clearTimers, [clearTimers]);
+
+  const handleSubmenuEnter = useCallback(
+    (id: SubmenuId, pointerType?: string) => {
+      if (pointerType === 'touch') return;
+      clearTimers();
+      const current = openSubmenuRef.current;
+      if (current === null || current === id) {
+        setOpenSubmenu(id);
+        return;
+      }
+      switchTimerRef.current = window.setTimeout(() => {
+        switchTimerRef.current = null;
+        setOpenSubmenu(id);
+      }, SUBMENU_SWITCH_INTENT_MS);
+    },
+    [clearTimers],
+  );
+
+  const handleSubmenuLeave = useCallback(
+    (id: SubmenuId, pointerType?: string) => {
+      if (pointerType === 'touch') return;
+      if (switchTimerRef.current !== null) {
+        window.clearTimeout(switchTimerRef.current);
+        switchTimerRef.current = null;
+      }
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        setOpenSubmenu((cur) => (cur === id ? null : cur));
+      }, SUBMENU_CLOSE_GRACE_MS);
+    },
+    [],
+  );
+
+  const handleSubmenuToggle = useCallback(
+    (id: SubmenuId, openOnly = false) => {
+      clearTimers();
+      setOpenSubmenu((prev) => (openOnly ? id : prev === id ? null : id));
+    },
+    [clearTimers],
+  );
 
   return (
     <>
@@ -58,6 +151,30 @@ export function ContextMenuActions({
           label={isPlaying ? 'Pausar' : 'Reproducir'}
           onSelect={() => onRunAndClose(onTogglePlayPause)}
         />
+      )}
+
+      {isCurrentAudio && (
+        <>
+          <VisualizerSubmenu
+            open={openSubmenu === 'visualizer'}
+            mode={visualizerMode}
+            palette={visualizerPalette}
+            sensitivity={visualizerSensitivity}
+            openLeft={openSubmenuLeft}
+            openUpward={openSubmenuUpward}
+            onPointerEnter={(e) => handleSubmenuEnter('visualizer', e.pointerType)}
+            onPointerLeave={(e) => handleSubmenuLeave('visualizer', e.pointerType)}
+            onToggle={() => handleSubmenuToggle('visualizer')}
+            onSelectMode={(m) => onRunAndClose(() => onSelectVisualizerMode(m))}
+            onSelectPalette={(p) => onRunAndClose(() => onSelectVisualizerPalette(p))}
+            onSelectSensitivity={(s) => onRunAndClose(() => onSelectVisualizerSensitivity(s))}
+          />
+          <ContextMenuItem
+            icon={<span className="text-sky-400 font-semibold">{visualizerTitleVisible ? '◉' : '○'}</span>}
+            label={visualizerTitleVisible ? 'Ocultar título' : 'Mostrar título'}
+            onSelect={() => onRunAndClose(onToggleVisualizerTitle)}
+          />
+        </>
       )}
 
       {historyItem && (
@@ -80,11 +197,14 @@ export function ContextMenuActions({
       )}
 
       <ConvertSubmenu
+        open={openSubmenu === 'convert'}
         label={convertLabel}
         formats={formats}
         openLeft={openSubmenuLeft}
         openUpward={openSubmenuUpward}
-        resetKey={submenuResetKey}
+        onPointerEnter={(e) => handleSubmenuEnter('convert', e.pointerType)}
+        onPointerLeave={(e) => handleSubmenuLeave('convert', e.pointerType)}
+        onOpen={() => handleSubmenuToggle('convert', true)}
         onSelectFormat={(formatId) => onRunAndClose(() => onConvert(target.items, formatId))}
       />
 

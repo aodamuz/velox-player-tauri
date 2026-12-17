@@ -8,6 +8,7 @@ import {
 } from './playerState';
 import { isSupportedMediaPath, naturalCompare } from './playlist';
 import { formatDuration, mapKeyDown } from './shortcuts';
+import { loadPersistedState, savePersistedState } from './storage';
 
 test('createIdlePlaybackSnapshot resets playback to clean non-paused idle state', () => {
   const snap = createIdlePlaybackSnapshot();
@@ -63,4 +64,60 @@ test('shortcuts formatting and mapping work as expected', () => {
     target: null,
   } as unknown as KeyboardEvent);
   assert.deepEqual(action, { type: 'TogglePlayPause' });
+});
+
+test('web mode clears history across reloads while preserving audio preferences', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (k: string) => store.get(k) ?? null,
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  try {
+    const sampleEntry = {
+      id: 'song.mp3::123::456',
+      title: 'song.mp3',
+      subtitle: 'Archivo local',
+      lastPlayedSecs: 100,
+      isAudio: true,
+    };
+
+    // Simulate legacy or desktop saved state with history
+    savePersistedState(
+      { volume: 0.6, muted: true, compressorEnabled: false, history: [sampleEntry] },
+      true,
+    );
+    assert.equal(loadPersistedState(true).history.length, 1);
+
+    // Web load clears history immediately and preserves prefs
+    const webLoaded = loadPersistedState(false);
+    assert.deepEqual(webLoaded.history, []);
+    assert.equal(webLoaded.volume, 0.6);
+    assert.equal(webLoaded.muted, true);
+    assert.equal(webLoaded.compressorEnabled, false);
+
+    // Web save never persists history
+    savePersistedState(
+      { volume: 0.7, muted: false, compressorEnabled: true, history: [sampleEntry] },
+      false,
+    );
+    assert.deepEqual(loadPersistedState(true).history, []);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage: Storage }).localStorage = prevStorage;
+    }
+  }
 });

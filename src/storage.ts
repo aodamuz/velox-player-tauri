@@ -25,7 +25,7 @@ export function defaultState(): PersistedState {
   };
 }
 
-export function loadPersistedState(): PersistedState {
+export function loadPersistedState(persistHistory = true): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultState();
@@ -40,6 +40,14 @@ export function loadPersistedState(): PersistedState {
       typeof parsed.compressorEnabled === 'boolean'
         ? parsed.compressorEnabled
         : def.compressorEnabled;
+
+    if (!persistHistory) {
+      if (Array.isArray(parsed.history) && parsed.history.length > 0) {
+        savePersistedState({ volume, muted, compressorEnabled, history: [] }, false);
+      }
+      return { volume, muted, compressorEnabled, history: [] };
+    }
+
     const history = Array.isArray(parsed.history)
       ? parsed.history
           .filter(
@@ -58,13 +66,13 @@ export function loadPersistedState(): PersistedState {
   }
 }
 
-export function savePersistedState(state: PersistedState): void {
+export function savePersistedState(state: PersistedState, persistHistory = true): void {
   try {
     const trimmed: PersistedState = {
       volume: Math.min(1, Math.max(0, state.volume)),
       muted: state.muted,
       compressorEnabled: state.compressorEnabled,
-      history: state.history.slice(0, MAX_HISTORY_ITEMS),
+      history: persistHistory ? state.history.slice(0, MAX_HISTORY_ITEMS) : [],
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
   } catch {

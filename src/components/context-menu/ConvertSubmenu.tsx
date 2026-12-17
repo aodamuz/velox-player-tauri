@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import type { TargetedPointerEvent } from 'preact';
+import { useMemo } from 'preact/hooks';
 import {
   ConversionFormatGroup,
   ConversionFormatId,
@@ -8,47 +9,50 @@ import {
 import { ChevronRightIcon, ConvertIcon } from '../Icons';
 
 interface ConvertSubmenuProps {
+  open: boolean;
   label: string;
   formats: readonly ConversionFormatOption[];
   openLeft: boolean;
   openUpward: boolean;
-  resetKey: string;
+  onPointerEnter: (e: TargetedPointerEvent<HTMLDivElement>) => void;
+  onPointerLeave: (e: TargetedPointerEvent<HTMLDivElement>) => void;
+  onOpen: () => void;
   onSelectFormat: (format: ConversionFormatId) => void;
 }
 
 export function ConvertSubmenu({
+  open,
   label,
   formats,
   openLeft,
   openUpward,
-  resetKey,
+  onPointerEnter,
+  onPointerLeave,
+  onOpen,
   onSelectFormat,
 }: ConvertSubmenuProps) {
-  const [open, setOpen] = useState(false);
-
   const formatGroups = useMemo(() => groupConversionFormats(formats), [formats]);
   const canConvert = formatGroups.length > 0;
-
-  useEffect(() => {
-    setOpen(false);
-  }, [resetKey]);
+  const isOpen = canConvert && open;
 
   return (
     <div
       className="relative"
-      onMouseEnter={() => {
-        if (canConvert) setOpen(true);
+      onPointerEnter={(e) => {
+        if (canConvert) onPointerEnter(e);
       }}
-      onMouseLeave={() => setOpen(false)}
+      onPointerLeave={(e) => {
+        if (canConvert) onPointerLeave(e);
+      }}
     >
       <button
         type="button"
         role="menuitem"
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={isOpen}
         disabled={!canConvert}
         onClick={() => {
-          if (canConvert) setOpen(true);
+          if (canConvert) onOpen();
         }}
         className={`w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${
           canConvert
@@ -63,22 +67,26 @@ export function ConvertSubmenu({
         <ChevronRightIcon className="size-3.5 shrink-0 text-ink-soft" />
       </button>
 
-      {canConvert && open && (
+      {isOpen && (
         <div
-          role="menu"
-          aria-label="Formatos de conversión"
           className={`absolute ${openUpward ? 'bottom-0' : 'top-0'} ${
-            openLeft ? 'right-full mr-1.5' : 'left-full ml-1.5'
-          } w-46 max-h-80 overflow-y-auto velox-scroll rounded-xl bg-surface border border-border-strong shadow-2xl py-1.5 z-50`}
+            openLeft ? 'right-[calc(100%-6px)] pr-2' : 'left-[calc(100%-6px)] pl-2'
+          } z-50`}
         >
-          {formatGroups.map((group, idx) => (
-            <FormatGroupSection
-              key={group.kind}
-              group={group}
-              divided={idx > 0}
-              onSelectFormat={onSelectFormat}
-            />
-          ))}
+          <div
+            role="menu"
+            aria-label="Formatos de conversión"
+            className="w-46 max-h-[min(20rem,calc(100vh-16px))] overflow-y-auto velox-scroll rounded-xl bg-surface border border-border-strong shadow-2xl py-1.5"
+          >
+            {formatGroups.map((group, idx) => (
+              <FormatGroupSection
+                key={group.kind}
+                group={group}
+                divided={idx > 0}
+                onSelectFormat={onSelectFormat}
+              />
+            ))}
+          </div>
         </div>
       )}
     </div>

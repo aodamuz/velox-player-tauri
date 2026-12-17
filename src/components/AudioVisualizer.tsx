@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'preact/hooks';
+import gsap from 'gsap';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { VeloxAudioGraph } from '../audioCompressor';
 import { MusicNoteIcon } from './Icons';
-
-const BAR_COUNT = 24;
-const IDLE_SCALE = 0.16;
+import { AudioStage3D } from './visualizer/AudioStage3D';
+import type { PaletteId, SensitivityId, VisualizerMode } from './visualizer/visualizerOptions';
 
 interface AudioVisualizerProps {
   isPlaying: boolean;
@@ -11,6 +11,10 @@ interface AudioVisualizerProps {
   subtitle: string;
   compressorEnabled?: boolean;
   audioGraph: VeloxAudioGraph | null;
+  mode: VisualizerMode;
+  palette: PaletteId;
+  sensitivity: SensitivityId;
+  titleVisible: boolean;
   onClick: () => void;
 }
 
@@ -20,127 +24,157 @@ export function AudioVisualizer({
   subtitle,
   compressorEnabled = true,
   audioGraph,
+  mode,
+  palette,
+  sensitivity,
+  titleVisible,
   onClick,
 }: AudioVisualizerProps) {
-  const barRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<AudioStage3D | null>(null);
+  const headerTextRef = useRef<HTMLDivElement | null>(null);
 
+  const [sampleRate, setSampleRate] = useState<number>(48000);
+  const [contextLost, setContextLost] = useState<boolean>(false);
+  const [webglFailed, setWebglFailed] = useState<boolean>(false);
+
+  const onClickRef = useRef(onClick);
+  onClickRef.current = onClick;
+
+  // Mount Three.js + GSAP stage once
   useEffect(() => {
-    const applyIdle = () => {
-      for (let i = 0; i < BAR_COUNT; i++) {
-        const el = barRefs.current[i];
-        if (el) {
-          const wave = IDLE_SCALE + 0.08 * Math.sin((i / (BAR_COUNT - 1)) * Math.PI);
-          el.style.transform = `scaleY(${wave.toFixed(3)})`;
-        }
-      }
-    };
+    const container = mountRef.current;
+    if (!container) return;
 
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    if (!isPlaying || reducedMotion) {
-      applyIdle();
-      return;
+    let stage: AudioStage3D | null = null;
+    try {
+      stage = new AudioStage3D({
+        container,
+        audioGraph,
+        initialPlaying: isPlaying,
+        initialMode: mode,
+        initialPalette: palette,
+        initialSensitivity: sensitivity,
+        reducedMotion,
+        onPrimaryClick: () => onClickRef.current(),
+        onSampleRateChange: (sr) => setSampleRate(sr),
+        onContextLost: (lost) => setContextLost(lost),
+      });
+      stageRef.current = stage;
+      setWebglFailed(false);
+    } catch {
+      setWebglFailed(true);
     }
 
-    let rafId = 0;
-    let active = true;
-
-    const tick = () => {
-      if (!active) return;
-      if (document.hidden) {
-        rafId = 0;
-        return;
-      }
-
-      const bands = audioGraph?.getFrequencyBands(BAR_COUNT);
-      let hasSignal = false;
-      if (bands) {
-        for (let i = 0; i < bands.length; i++) {
-          if (bands[i] > 0.02) {
-            hasSignal = true;
-            break;
-          }
-        }
-      }
-
-      const now = performance.now() * 0.001;
-      for (let i = 0; i < BAR_COUNT; i++) {
-        const el = barRefs.current[i];
-        if (!el) continue;
-        const amp =
-          hasSignal && bands
-            ? Math.max(0.14, Math.min(1, 0.16 + bands[i] * 0.88))
-            : 0.28 + 0.62 * (Math.sin(now * 6.5 + i * 0.55) * 0.5 + 0.5);
-        el.style.transform = `scaleY(${amp.toFixed(3)})`;
-      }
-
-      rafId = requestAnimationFrame(tick);
-    };
-
-    const onVisibility = () => {
-      if (!document.hidden && active && rafId === 0) {
-        rafId = requestAnimationFrame(tick);
-      }
-    };
-
-    document.addEventListener('visibilitychange', onVisibility);
-    rafId = requestAnimationFrame(tick);
-
     return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', onVisibility);
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId);
-      }
+      stage?.dispose();
+      stageRef.current = null;
     };
-  }, [audioGraph, isPlaying]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    stageRef.current?.setAudioGraph(audioGraph);
+  }, [audioGraph]);
+
+  useEffect(() => {
+    stageRef.current?.setPlaying(isPlaying);
+  }, [isPlaying]);
+
+  useEffect(() => {
+    stageRef.current?.setMode(mode);
+  }, [mode]);
+
+  useEffect(() => {
+    stageRef.current?.setPalette(palette);
+  }, [palette]);
+
+  useEffect(() => {
+    stageRef.current?.setSensitivity(sensitivity);
+  }, [sensitivity]);
+
+  // Choreograph track change entrance with GSAP
+  useEffect(() => {
+    stageRef.current?.triggerTrackEntrance();
+
+    const headerEl = headerTextRef.current;
+    if (!headerEl || !titleVisible) return;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) return;
+
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        headerEl,
+        { opacity: 0, y: -10 },
+        { opacity: 1, y: 0, duration: 0.45, ease: 'power3.out' },
+      );
+    }, headerEl);
+
+    return () => ctx.revert();
+  }, [title, titleVisible]);
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={isPlaying ? `Pausar ${title}` : `Reproducir ${title}`}
-      className="group mb-22 w-full max-w-2xl mx-4 rounded-2xl bg-panel/75 border border-border-subtle px-5 sm:px-8 py-8 sm:py-10 text-center shadow-visualizer cursor-pointer transition-colors duration-150 hover:border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+    <div
+      className="relative size-full overflow-hidden bg-canvas select-none"
+      aria-label={isPlaying ? `Visualizador de audio: ${title}` : `Audio en pausa: ${title}`}
     >
-      <div className="mx-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-caption font-medium text-ink-soft">
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <MusicNoteIcon className="size-4 text-sky-400 shrink-0" />
-          <span>{isPlaying ? 'Reproduciendo audio' : 'En pausa'}</span>
-        </span>
-        <span aria-hidden="true">·</span>
-        <span className="whitespace-nowrap">
-          {compressorEnabled ? 'Compresor 0 dB activo' : 'Audio directo'}
-        </span>
-      </div>
-
+      {/* Dedicated WebGL Mount Container */}
       <div
-        aria-hidden="true"
-        className="mt-6 mx-auto h-20 sm:h-24 w-full max-w-md rounded-xl bg-visualizer-surface border border-border-subtle px-4 sm:px-5 flex items-center justify-center gap-1.5"
-      >
-        {Array.from({ length: BAR_COUNT }, (_, i) => (
-          <div
-            key={i}
-            ref={(el) => {
-              barRefs.current[i] = el;
-            }}
-            className={`w-1.5 h-12 sm:h-14 rounded-full origin-center will-change-transform transition-colors duration-150 ${
-              isPlaying
-                ? 'bg-gradient-to-t from-sky-500 to-sky-300'
-                : 'bg-white/25 group-hover:bg-sky-400/50'
-            }`}
-            style={{ transform: `scaleY(${IDLE_SCALE})` }}
-          />
-        ))}
-      </div>
+        ref={mountRef}
+        className="absolute inset-0 size-full cursor-grab active:cursor-grabbing"
+      />
 
-      <h2 className="mt-6 sm:mt-7 max-w-full truncate text-lg sm:text-2xl font-semibold tracking-[-0.01em] text-ink-bright">
-        {title}
-      </h2>
-      <p className="mt-2 text-caption font-medium text-ink-muted tabular-nums">
-        {subtitle}
-      </p>
-    </button>
+      {/* Fallback surface if WebGL is unavailable or context lost */}
+      {(webglFailed || contextLost) && (
+        <button
+          type="button"
+          onClick={onClick}
+          className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6 text-center cursor-pointer"
+        >
+          <MusicNoteIcon className="size-10 text-sky-400 mb-4" />
+          <h1 className="text-xl sm:text-2xl font-semibold text-ink-bright max-w-xl truncate">
+            {title}
+          </h1>
+          <p className="mt-2 text-caption text-ink-muted">
+            {subtitle} · {contextLost ? 'Restaurando escena 3D…' : 'Modo de compatibilidad'}
+          </p>
+        </button>
+      )}
+
+      {/* Persistent Top-Left Track Info (hidden only when intentionally toggled off) */}
+      {titleVisible && (
+        <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 px-5 sm:px-7 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
+          <div ref={headerTextRef} className="min-w-0 max-w-xl">
+            <h1 className="truncate text-base sm:text-xl font-semibold tracking-[-0.015em] text-ink-bright text-balance">
+              {title}
+            </h1>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro sm:text-caption text-ink-soft tabular-nums">
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-ink-primary">
+                <MusicNoteIcon className="size-3.5 text-sky-400 shrink-0" />
+                <span>{isPlaying ? 'Reproduciendo' : 'En pausa'}</span>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="whitespace-nowrap">{subtitle}</span>
+              <span aria-hidden="true">·</span>
+              <span className="whitespace-nowrap">
+                {compressorEnabled ? 'Compresor 0 dB' : 'Audio directo'}
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline">
+                ·
+              </span>
+              <span className="hidden sm:inline font-mono text-tiny text-ink-muted">
+                {(sampleRate / 1000).toFixed(1)} kHz
+              </span>
+            </div>
+          </div>
+        </header>
+      )}
+    </div>
   );
 }
