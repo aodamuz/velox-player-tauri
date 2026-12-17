@@ -47,6 +47,13 @@ export async function listenOpenFiles(cb: (paths: string[]) => void): Promise<Un
   });
 }
 
+export async function listenResetPlayer(cb: () => void): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  return listen('velox://reset-player', () => {
+    cb();
+  });
+}
+
 export async function listenNativeDrop(
   onHover: (hovering: boolean) => void,
   onDrop: (paths: string[]) => void,
@@ -101,7 +108,7 @@ export async function listenMpvState(cb: (state: MpvStatePayload) => void): Prom
 }
 
 export const mpvApi = {
-  load: (path: string) => invoke<void>('mpv_load', { path }),
+  load: (path: string, isVideo = true) => invoke<void>('mpv_load', { path, isVideo }),
   playPause: (play?: boolean) => invoke<void>('mpv_play_pause', { play: play ?? null }),
   seek: (seconds: number, relative: boolean) => invoke<void>('mpv_seek', { seconds, relative }),
   frameStep: (forward: boolean) => invoke<void>('mpv_frame_step', { forward }),

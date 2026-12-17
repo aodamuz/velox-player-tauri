@@ -143,8 +143,11 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 tray::setup_tray(app.handle())?;
-                if started_in_tray && let Some(win) = app.get_webview_window("main") {
-                    let _ = win.hide();
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_background_color(Some(mpv_player::VELOX_IDLE_BG));
+                    if started_in_tray {
+                        let _ = win.hide();
+                    }
                 }
             }
 
@@ -156,14 +159,29 @@ pub fn run() {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
-                        if let Some(mpv) = window.app_handle().try_state::<mpv_player::MpvState>() {
-                            mpv.pause_if_running();
+                        if let Some(webview_win) = window.app_handle().get_webview_window("main") {
+                            if webview_win.is_fullscreen().unwrap_or(false) {
+                                let _ = webview_win.set_fullscreen(false);
+                            }
+                            if let Some(mpv) = window.app_handle().try_state::<mpv_player::MpvState>() {
+                                mpv.stop_and_clear(&webview_win);
+                            } else {
+                                let _ = webview_win.set_background_color(Some(mpv_player::VELOX_IDLE_BG));
+                            }
                         }
+                        let _ = window.app_handle().emit("velox://reset-player", ());
                         let _ = window.hide();
                     }
                     tauri::WindowEvent::Resized(size) => {
                         if let Some(mpv) = window.app_handle().try_state::<mpv_player::MpvState>() {
                             let _ = mpv_player::mpv_resize(size.width, size.height, mpv);
+                        }
+                    }
+                    tauri::WindowEvent::Focused(true) => {
+                        if let Some(webview_win) = window.app_handle().get_webview_window("main")
+                            && let Some(mpv) = window.app_handle().try_state::<mpv_player::MpvState>()
+                        {
+                            mpv.sync_window(&webview_win);
                         }
                     }
                     _ => {}

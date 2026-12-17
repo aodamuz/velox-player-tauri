@@ -28,12 +28,19 @@ import {
   listenMpvState,
   listenNativeDrop,
   listenOpenFiles,
+  listenResetPlayer,
   mpvApi,
   openNativeMediaDialog,
   resolveWebMediaUrl,
   setNativeFullscreen,
   takePendingFiles,
 } from './mediaEngine';
+import {
+  createIdlePlaybackSnapshot,
+  getNextPlaylistIndexOnEnd,
+  resolveHistoryEntryPath,
+  shouldUseTransparentWebview,
+} from './playerState';
 import { isTauri } from '@tauri-apps/api/core';
 import { formatDuration, mapKeyDown, PlayerAction } from './shortcuts';
 import {
@@ -108,11 +115,12 @@ export function App() {
   const currentItem = playlist[currentIndex] ?? null;
   const hasSource = currentItem !== null;
   const hasVideo = currentItem !== null && !currentItem.isAudio;
+  const transparentMpvSurface = shouldUseTransparentWebview(isMpvMode, hasVideo);
 
-  // Toggle transparent webview when libmpv renders native video behind it
+  // Toggle transparent webview only when libmpv actively renders video behind it
   useEffect(() => {
-    document.documentElement.classList.toggle('velox-mpv-video', isMpvMode && hasVideo);
-  }, [isMpvMode, hasVideo]);
+    document.documentElement.classList.toggle('velox-mpv-video', transparentMpvSurface);
+  }, [transparentMpvSurface]);
 
   // Persist audio preferences and history
   useEffect(() => {
@@ -207,7 +215,7 @@ export function App() {
       void mpvApi.setSpeed(speed);
       void mpvApi.setLoop(looping);
       void mpvApi.setCompressor(compressorEnabled);
-      void mpvApi.load(currentItem.path);
+      void mpvApi.load(currentItem.path, !currentItem.isAudio);
       return;
     }
 
@@ -322,12 +330,82 @@ export function App() {
     fileInputRef.current?.click();
   }, [loadPaths]);
 
-  // Initialize Tauri backend (libmpv on desktop, file associations, native drag-drop)
+  const resetPlayer = useCallback(() => {
+    const idle = createIdlePlaybackSnapshot();
+    document.documentElement.classList.remove('velox-mpv-video');
+
+    if (drawerLeaveTimerRef.current !== null) {
+      window.clearTimeout(drawerLeaveTimerRef.current);
+      drawerLeaveTimerRef.current = null;
+    }
+    if (osdTimerRef.current !== null) {
+      window.clearTimeout(osdTimerRef.current);
+      osdTimerRef.current = null;
+    }
+
+    const el = videoRef.current;
+    if (el) {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    }
+    audioGraphRef.current?.reset();
+
+    setPlaylist([]);
+    setCurrentIndex(idle.currentIndex);
+    setIsPlaying(idle.isPlaying);
+    setCurrentTime(idle.currentTime);
+    setDuration(idle.duration);
+    setDrawerOpen(idle.drawerOpen);
+    setFullscreen(idle.fullscreen);
+    setOsdVisible(idle.osdVisible);
+    setOsdText(idle.osdText);
+    setIsDragOver(false);
+    setControlsVisible(true);
+  }, []);
+
+  const playbackRefs = useRef({
+    looping,
+    currentIndex,
+    playlistLength: playlist.length,
+    onAdvanceNext: (_idx: number) => {},
+  });
+  playbackRefs.current.looping = looping;
+  playbackRefs.current.currentIndex = currentIndex;
+  playbackRefs.current.playlistLength = playlist.length;
+  playbackRefs.current.onAdvanceNext = (idx: number) => {
+    setCurrentIndex(idx);
+    setCurrentTime(0);
+    setDuration(0);
+    const nextItem = playlist[idx];
+    if (nextItem) {
+      setHistory((prev) =>
+        recordHistoryEntry(prev, {
+          id: nextItem.id,
+          title: nextItem.title,
+          subtitle: nextItem.subtitle,
+          isAudio: nextItem.isAudio,
+        }),
+      );
+      showOsd(nextItem.title);
+    }
+  };
+
+  // Initialize Tauri backend (libmpv on desktop, file associations, native drag-drop, reset on close)
   useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
 
     void (async () => {
+      const unlistenReset = await listenResetPlayer(() => {
+        resetPlayer();
+      });
+      if (disposed) {
+        unlistenReset();
+        return;
+      }
+      unlisteners.push(unlistenReset);
+
       const mpvOk = await detectMpvBackend();
       if (disposed) return;
       setIsMpvMode(mpvOk);
@@ -339,6 +417,14 @@ export function App() {
           setIsPlaying(s.isPlaying);
           if (s.eofReached) {
             setIsPlaying(false);
+            const nextIdx = getNextPlaylistIndexOnEnd(
+              playbackRefs.current.currentIndex,
+              playbackRefs.current.playlistLength,
+              playbackRefs.current.looping,
+            );
+            if (nextIdx !== null) {
+              playbackRefs.current.onAdvanceNext(nextIdx);
+            }
           }
         });
         unlisteners.push(unlistenMpv);
@@ -366,7 +452,7 @@ export function App() {
         unlisten();
       }
     };
-  }, [loadPaths]);
+  }, [loadPaths, resetPlayer]);
 
   const loadFiles = useCallback(
     (incoming: FileList | File[], startWithId?: string) => {
@@ -470,10 +556,19 @@ export function App() {
         return;
       }
 
+      if (isTauri()) {
+        const nativePath = resolveHistoryEntryPath(entry.id);
+        if (nativePath) {
+          loadPaths([nativePath]);
+          setDrawerOpen(false);
+          return;
+        }
+      }
+
       showOsd('Archivo no disponible en esta sesión');
       void openFilePicker();
     },
-    [playlist, selectPlaylistIndex, showOsd, bumpControlsActivity, openFilePicker],
+    [playlist, selectPlaylistIndex, showOsd, bumpControlsActivity, openFilePicker, loadPaths],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -842,7 +937,7 @@ export function App() {
       }}
       onDrop={handleDrop}
       className={`relative w-screen h-screen ${
-        isMpvMode && hasVideo ? 'bg-transparent' : 'bg-[#0b0f17]'
+        transparentMpvSurface ? 'bg-transparent' : 'bg-[#0b0f17]'
       } overflow-hidden flex items-center justify-center ${
         hideCursor ? 'cursor-none' : 'cursor-default'
       }`}

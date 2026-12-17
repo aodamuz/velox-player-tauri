@@ -10,6 +10,9 @@ pub fn show_main_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        if let Some(mpv) = app.try_state::<crate::mpv_player::MpvState>() {
+            mpv.sync_window(&window);
+        }
     }
 }
 

@@ -6,12 +6,15 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, WebviewWindow, window::Color};
 
 /// Broadband 0 dBFS AGC + Brickwall Peak Limiter matching Velox's transparent
 /// channel-coupled compressor (`c=1` preserves stereo imaging & frequency balance).
 const MPV_0DB_FILTER: &str =
     "lavfi=[dynaudnorm=f=150:g=15:p=0.95:m=15.0:r=0.35:n=1:c=1,alimiter=limit=0.9885:attack=5:release=50:level=disabled]";
+
+pub const VELOX_IDLE_BG: Color = Color(11, 15, 23, 255);
+pub const VELOX_TRANSPARENT_BG: Color = Color(0, 0, 0, 0);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,7 +42,9 @@ impl NativeSurface {
             #[cfg(target_os = "windows")]
             RawWindowHandle::Win32(win32) => {
                 let parent_hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-                let child_hwnd = unsafe { create_win32_child(parent_hwnd, size.width as i32, size.height as i32)? };
+                let child_hwnd = unsafe {
+                    create_win32_child(parent_hwnd, size.width as i32, size.height as i32)?
+                };
                 Ok(Self {
                     wid: child_hwnd as i64,
                     child_hwnd: child_hwnd as isize,
@@ -47,7 +52,8 @@ impl NativeSurface {
             }
             #[cfg(target_os = "linux")]
             RawWindowHandle::Xlib(xlib) => {
-                let child_win = create_x11_child(xlib.window as u32, size.width as u16, size.height as u16)?;
+                let child_win =
+                    create_x11_child(xlib.window as u32, size.width as u16, size.height as u16)?;
                 Ok(Self {
                     wid: child_win as i64,
                     x11_window: Some(child_win),
@@ -57,31 +63,114 @@ impl NativeSurface {
         }
     }
 
-    fn resize(&self, width: u32, height: u32) {
+    fn set_visible(&self, visible: bool, width: u32, height: u32) {
         #[cfg(target_os = "windows")]
         unsafe {
+            use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::Graphics::Gdi::{
+                RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+            };
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                HWND_BOTTOM, SWP_NOACTIVATE, SetWindowPos,
+                HWND_BOTTOM, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+                SetWindowPos, ShowWindow,
+            };
+
+            let hwnd = self.child_hwnd as HWND;
+            if visible {
+                let flags = if width > 0 && height > 0 {
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW
+                } else {
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+                };
+                SetWindowPos(
+                    hwnd,
+                    HWND_BOTTOM,
+                    0,
+                    0,
+                    width.max(1) as i32,
+                    height.max(1) as i32,
+                    flags,
+                );
+                RedrawWindow(
+                    hwnd,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    RDW_INVALIDATE | RDW_UPDATENOW,
+                );
+            } else {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        if let Some(win) = self.x11_window {
+            set_x11_child_visible(win, visible, width as u16, height as u16);
+        }
+
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let _ = (visible, width, height);
+    }
+
+    fn resize(&self, width: u32, height: u32, visible: bool) {
+        if width == 0 || height == 0 {
+            return;
+        }
+
+        #[cfg(target_os = "windows")]
+        unsafe {
+            use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                HWND_BOTTOM, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+            };
+            let flags = if visible {
+                SWP_NOACTIVATE | SWP_SHOWWINDOW
+            } else {
+                SWP_NOACTIVATE | SWP_HIDEWINDOW
             };
             SetWindowPos(
-                self.child_hwnd as windows_sys::Win32::Foundation::HWND,
+                self.child_hwnd as HWND,
                 HWND_BOTTOM,
                 0,
                 0,
                 width as i32,
                 height as i32,
-                SWP_NOACTIVATE,
+                flags,
             );
         }
 
         #[cfg(target_os = "linux")]
         if let Some(win) = self.x11_window {
             resize_x11_child(win, width as u16, height as u16);
+            if !visible {
+                set_x11_child_visible(win, false, width as u16, height as u16);
+            }
         }
 
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let _ = (width, height);
+        let _ = (width, height, visible);
     }
+}
+
+pub fn force_redraw_window(window: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        unsafe {
+            use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::Graphics::Gdi::{
+                RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+            };
+            RedrawWindow(
+                win32.hwnd.get() as HWND,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN,
+            );
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
 }
 
 #[cfg(target_os = "windows")]
@@ -93,12 +182,19 @@ unsafe fn create_win32_child(
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, HWND_BOTTOM, RegisterClassW,
-        SWP_NOACTIVATE, SetWindowPos, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
+        CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetWindowLongPtrW,
+        HWND_BOTTOM, RegisterClassW, SWP_HIDEWINDOW, SWP_NOACTIVATE, SetWindowLongPtrW,
+        SetWindowPos, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
     };
 
     let class_name: Vec<u16> = "VeloxMpvSurface\0".encode_utf16().collect();
     unsafe {
+        // Ensure the parent window clips child HWNDs (WebView2 + mpv surface)
+        let parent_style = GetWindowLongPtrW(parent, GWL_STYLE);
+        if (parent_style & WS_CLIPCHILDREN as isize) == 0 {
+            SetWindowLongPtrW(parent, GWL_STYLE, parent_style | WS_CLIPCHILDREN as isize);
+        }
+
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(DefWindowProcW),
@@ -113,11 +209,12 @@ unsafe fn create_win32_child(
         };
         RegisterClassW(&wc);
 
+        // Start hidden so the idle/audio UI never leaks a black or transparent child surface
         let hwnd = CreateWindowExW(
             0,
             class_name.as_ptr(),
             null(),
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+            WS_CHILD | WS_CLIPSIBLINGS,
             0,
             0,
             width.max(1),
@@ -132,7 +229,15 @@ unsafe fn create_win32_child(
             return Err("Failed to create Win32 child HWND for libmpv".to_string());
         }
 
-        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, width.max(1), height.max(1), SWP_NOACTIVATE);
+        SetWindowPos(
+            hwnd,
+            HWND_BOTTOM,
+            0,
+            0,
+            width.max(1),
+            height.max(1),
+            SWP_NOACTIVATE | SWP_HIDEWINDOW,
+        );
         Ok(hwnd)
     }
 }
@@ -163,7 +268,6 @@ fn create_x11_child(parent: u32, width: u16, height: u16) -> Result<u32, String>
     )
     .map_err(|e| e.to_string())?;
 
-    conn.map_window(win).map_err(|e| e.to_string())?;
     conn.configure_window(
         win,
         &ConfigureWindowAux::new().stack_mode(StackMode::BELOW),
@@ -171,6 +275,28 @@ fn create_x11_child(parent: u32, width: u16, height: u16) -> Result<u32, String>
     .map_err(|e| e.to_string())?;
     conn.flush().map_err(|e| e.to_string())?;
     Ok(win)
+}
+
+#[cfg(target_os = "linux")]
+fn set_x11_child_visible(win: u32, visible: bool, width: u16, height: u16) {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, StackMode};
+
+    if let Ok((conn, _)) = x11rb::connect(None) {
+        if visible {
+            let _ = conn.configure_window(
+                win,
+                &ConfigureWindowAux::new()
+                    .width(width.max(1) as u32)
+                    .height(height.max(1) as u32)
+                    .stack_mode(StackMode::BELOW),
+            );
+            let _ = conn.map_window(win);
+        } else {
+            let _ = conn.unmap_window(win);
+        }
+        let _ = conn.flush();
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -194,6 +320,8 @@ pub struct MpvController {
     mpv: Arc<Mutex<Mpv>>,
     surface: NativeSurface,
     stop_flag: Arc<AtomicBool>,
+    active_media: Arc<AtomicBool>,
+    active_video: Arc<AtomicBool>,
 }
 
 pub struct MpvState {
@@ -207,13 +335,47 @@ impl MpvState {
         }
     }
 
-    pub fn pause_if_running(&self) {
+    pub fn stop_and_clear(&self, window: &WebviewWindow) {
         if let Ok(guard) = self.controller.lock()
             && let Some(ctrl) = guard.as_ref()
-            && let Ok(mpv) = ctrl.mpv.lock()
         {
-            let _ = mpv.set_property("pause", true);
+            ctrl.active_media.store(false, Ordering::Relaxed);
+            ctrl.active_video.store(false, Ordering::Relaxed);
+            if let Ok(mpv) = ctrl.mpv.lock() {
+                let _ = mpv.command("stop", &[]);
+                let _ = mpv.set_property("pause", true);
+            }
+            ctrl.surface.set_visible(false, 0, 0);
         }
+        let _ = window.set_background_color(Some(VELOX_IDLE_BG));
+        force_redraw_window(window);
+    }
+
+    pub fn sync_window(&self, window: &WebviewWindow) {
+        let has_video = if let Ok(guard) = self.controller.lock()
+            && let Some(ctrl) = guard.as_ref()
+        {
+            let active_video = ctrl.active_video.load(Ordering::Relaxed);
+            if active_video {
+                let size = window
+                    .inner_size()
+                    .unwrap_or(tauri::PhysicalSize::new(1280, 720));
+                let _ = window.set_background_color(Some(VELOX_TRANSPARENT_BG));
+                ctrl.surface.set_visible(true, size.width, size.height);
+            } else {
+                ctrl.surface.set_visible(false, 0, 0);
+                let _ = window.set_background_color(Some(VELOX_IDLE_BG));
+            }
+            active_video
+        } else {
+            let _ = window.set_background_color(Some(VELOX_IDLE_BG));
+            false
+        };
+
+        if !has_video {
+            let _ = window.set_background_color(Some(VELOX_IDLE_BG));
+        }
+        force_redraw_window(window);
     }
 }
 
@@ -229,12 +391,17 @@ pub fn mpv_is_available() -> bool {
 }
 
 #[tauri::command]
-pub fn mpv_init(app: AppHandle, window: WebviewWindow, state: State<'_, MpvState>) -> Result<(), String> {
+pub fn mpv_init(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, MpvState>,
+) -> Result<(), String> {
     let mut guard = state.controller.lock().map_err(|e| e.to_string())?;
     if guard.is_some() {
         return Ok(());
     }
 
+    let _ = window.set_background_color(Some(VELOX_IDLE_BG));
     let surface = NativeSurface::create(&window)?;
     let wid = surface.wid;
 
@@ -254,12 +421,20 @@ pub fn mpv_init(app: AppHandle, window: WebviewWindow, state: State<'_, MpvState
 
     let mpv_arc = Arc::new(Mutex::new(mpv));
     let stop_flag = Arc::new(AtomicBool::new(false));
+    let active_media = Arc::new(AtomicBool::new(false));
+    let active_video = Arc::new(AtomicBool::new(false));
 
     let poller_mpv = Arc::clone(&mpv_arc);
     let poller_stop = Arc::clone(&stop_flag);
+    let poller_active = Arc::clone(&active_media);
     std::thread::spawn(move || {
         let mut last_eof = false;
         while !poller_stop.load(Ordering::Relaxed) {
+            if !poller_active.load(Ordering::Relaxed) {
+                last_eof = false;
+                std::thread::sleep(Duration::from_millis(120));
+                continue;
+            }
             if let Ok(mpv) = poller_mpv.lock() {
                 let current_time = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
                 let duration = mpv.get_property::<f64>("duration").unwrap_or(0.0);
@@ -287,6 +462,8 @@ pub fn mpv_init(app: AppHandle, window: WebviewWindow, state: State<'_, MpvState
         mpv: mpv_arc,
         surface,
         stop_flag,
+        active_media,
+        active_video,
     });
     Ok(())
 }
@@ -295,15 +472,38 @@ pub fn mpv_init(app: AppHandle, window: WebviewWindow, state: State<'_, MpvState
 pub fn mpv_resize(width: u32, height: u32, state: State<'_, MpvState>) -> Result<(), String> {
     let guard = state.controller.lock().map_err(|e| e.to_string())?;
     if let Some(ctrl) = guard.as_ref() {
-        ctrl.surface.resize(width, height);
+        let visible = ctrl.active_video.load(Ordering::Relaxed);
+        ctrl.surface.resize(width, height, visible);
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn mpv_load(path: String, state: State<'_, MpvState>) -> Result<(), String> {
+pub fn mpv_load(
+    path: String,
+    is_video: Option<bool>,
+    window: WebviewWindow,
+    state: State<'_, MpvState>,
+) -> Result<(), String> {
     let guard = state.controller.lock().map_err(|e| e.to_string())?;
     let ctrl = guard.as_ref().ok_or("libmpv not initialized")?;
+
+    let video_mode = is_video.unwrap_or(true);
+    ctrl.active_media.store(true, Ordering::Relaxed);
+    ctrl.active_video.store(video_mode, Ordering::Relaxed);
+
+    if video_mode {
+        let _ = window.set_background_color(Some(VELOX_TRANSPARENT_BG));
+        let size = window
+            .inner_size()
+            .unwrap_or(tauri::PhysicalSize::new(1280, 720));
+        ctrl.surface.set_visible(true, size.width, size.height);
+    } else {
+        ctrl.surface.set_visible(false, 0, 0);
+        let _ = window.set_background_color(Some(VELOX_IDLE_BG));
+    }
+    force_redraw_window(&window);
+
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     mpv.command("loadfile", &[&path, "replace"])
         .map_err(|e| e.to_string())?;
@@ -338,7 +538,11 @@ pub fn mpv_frame_step(forward: bool, state: State<'_, MpvState>) -> Result<(), S
     let guard = state.controller.lock().map_err(|e| e.to_string())?;
     let ctrl = guard.as_ref().ok_or("libmpv not initialized")?;
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
-    let cmd = if forward { "frame-step" } else { "frame-back-step" };
+    let cmd = if forward {
+        "frame-step"
+    } else {
+        "frame-back-step"
+    };
     mpv.command(cmd, &[]).map_err(|e| e.to_string())
 }
 
@@ -348,7 +552,8 @@ pub fn mpv_set_volume(volume: f64, muted: bool, state: State<'_, MpvState>) -> R
     let ctrl = guard.as_ref().ok_or("libmpv not initialized")?;
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     let vol_pct = (volume.clamp(0.0, 1.0) * 100.0).round();
-    mpv.set_property("volume", vol_pct).map_err(|e| e.to_string())?;
+    mpv.set_property("volume", vol_pct)
+        .map_err(|e| e.to_string())?;
     mpv.set_property("mute", muted).map_err(|e| e.to_string())
 }
 
@@ -367,7 +572,8 @@ pub fn mpv_set_loop(looping: bool, state: State<'_, MpvState>) -> Result<(), Str
     let ctrl = guard.as_ref().ok_or("libmpv not initialized")?;
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     let val = if looping { "inf" } else { "no" };
-    mpv.set_property("loop-file", val).map_err(|e| e.to_string())
+    mpv.set_property("loop-file", val)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -380,12 +586,7 @@ pub fn mpv_set_compressor(enabled: bool, state: State<'_, MpvState>) -> Result<(
 }
 
 #[tauri::command]
-pub fn mpv_stop(state: State<'_, MpvState>) -> Result<(), String> {
-    let guard = state.controller.lock().map_err(|e| e.to_string())?;
-    if let Some(ctrl) = guard.as_ref()
-        && let Ok(mpv) = ctrl.mpv.lock()
-    {
-        let _ = mpv.command("stop", &[]);
-    }
+pub fn mpv_stop(window: WebviewWindow, state: State<'_, MpvState>) -> Result<(), String> {
+    state.stop_and_clear(&window);
     Ok(())
 }
