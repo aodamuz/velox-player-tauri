@@ -49,7 +49,7 @@ jobs:
         id: cache-libmpv
         uses: actions/cache@v4
         with:
-          path: src-tauri/vendor/mpv/windows-x64/libmpv-2.dll
+          path: src-tauri/vendor/mpv/windows-x64
           key: windows-x64-minimal-libmpv-v1-${{ hashFiles('.github/scripts/build-minimal-libmpv.sh') }}
 
       - name: Set up MSYS2 (MINGW64)
@@ -71,8 +71,13 @@ jobs:
           $exports = dumpbin /exports "src-tauri/vendor/mpv/windows-x64/libmpv-2.dll" |
             Select-String -Pattern '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+([^\s]+)' |
             ForEach-Object { $_.Matches.Groups[1].Value }
+          if (-not $exports -or $exports.Count -eq 0) {
+            throw "Failed to extract exports from src-tauri/vendor/mpv/windows-x64/libmpv-2.dll"
+          }
           @("LIBRARY libmpv-2.dll", "EXPORTS") + $exports | Set-Content "mpv.def" -Encoding Ascii
           lib /def:mpv.def /machine:x64 /out:src-tauri/vendor/mpv/windows-x64/mpv.lib
+          if ($LASTEXITCODE -ne 0) { throw "lib.exe failed with exit code $LASTEXITCODE" }
+          Remove-Item "mpv.def" -ErrorAction SilentlyContinue
 
       - name: Install frontend dependencies
         shell: pwsh
@@ -82,14 +87,16 @@ jobs:
           } else {
             pnpm install --no-frozen-lockfile
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Tauri app (Windows x64)
         shell: pwsh
         env:
           LIBMPV_DIR: ${{ github.workspace }}\src-tauri\vendor\mpv\windows-x64
         run: |
-          '{"bundle":{"resources":{"vendor/mpv/windows-x64/libmpv-2.dll":"./"}}}' | Set-Content src-tauri/tauri.windows.ci.json -Encoding Ascii
+          '{"bundle":{"resources":{"vendor/mpv/windows-x64/*.dll":"./"}}}' | Set-Content src-tauri/tauri.windows.ci.json -Encoding Ascii
           pnpm tauri build --config src-tauri/tauri.windows.ci.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Locate Windows x64 binaries
         id: locate
@@ -211,6 +218,12 @@ jobs:
 
       - name: Initialize Tauri iOS project
         run: pnpm tauri ios init --ci
+
+      - name: Sync Velox Player iOS icons into Xcode Asset Catalog
+        run: |
+          if [ -d "src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset" ]; then
+            cp -f src-tauri/icons/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
+          fi
 
       - name: Build unsigned iOS app
         run: pnpm tauri ios build --no-sign

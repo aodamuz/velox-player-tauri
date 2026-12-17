@@ -1,3 +1,4 @@
+import veloxIcon from '../assets/icon.webp';
 import type { HistoryEntry } from '../storage';
 
 interface HistoryDrawerProps {
@@ -24,7 +25,14 @@ export function HistoryDrawer({
       className="fixed left-3.5 top-3.5 bottom-25.5 w-77.5 max-w-drawer-max rounded-xl bg-drawer/95 border border-border-strong/90 shadow-2xl flex flex-col z-30"
     >
       <div className="flex items-center justify-between px-3.5 pt-3 pb-2.5 border-b border-border-subtle/70">
-        <span className="text-label font-semibold text-ink-primary">
+        <span className="flex items-center gap-2 text-label font-semibold text-ink-primary">
+          <img
+            src={veloxIcon}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="size-4.5 object-contain shrink-0"
+          />
           Historial reciente
         </span>
         <span className="text-micro text-ink-subtle">

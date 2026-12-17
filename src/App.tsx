@@ -7,6 +7,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isTauri } from '@tauri-apps/api/core';
 import { VeloxAudioGraph } from './audioCompressor';
+import veloxLogo from './assets/logo.webp';
 import { AudioVisualizer } from './components/AudioVisualizer';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import {
@@ -1023,15 +1024,28 @@ export function App() {
           type="button"
           onClick={() => void openFilePicker()}
           aria-label="Abrir archivo de video o audio"
-          className="mb-17.5 w-125 max-w-dropzone-max rounded-panel bg-panel border border-border-subtle px-6 py-8 text-center shadow-2xl cursor-pointer transition-colors hover:border-sky-400/60"
+          className="mb-17.5 w-125 max-w-dropzone-max rounded-panel bg-panel border border-border-subtle px-6 py-7 text-center shadow-2xl cursor-pointer transition-colors hover:border-sky-400/60"
         >
-          <h1 className="text-xl font-semibold tracking-tight text-ink-primary">
-            Velox Player
-          </h1>
-          <p className="mt-2.5 text-caption font-semibold text-ink-soft">
+          <div className="relative mx-auto -mt-3 mb-1 w-64 flex items-center justify-center">
+            <img
+              src={veloxLogo}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              className="pointer-events-none absolute inset-0 w-full h-auto object-contain blur-md opacity-80 saturate-150 scale-105"
+            />
+            <img
+              src={veloxLogo}
+              alt="Velox Player"
+              draggable={false}
+              className="relative w-full h-auto object-contain"
+            />
+          </div>
+          <h1 className="sr-only">Velox Player</h1>
+          <p className="text-caption font-semibold text-ink-soft">
             Arrastra un video o audio aquí, o presiona O para abrir
           </p>
-          <p className="mt-3 text-micro text-sky-400/90">
+          <p className="mt-2.5 text-micro text-sky-400/90">
             Space Pausa &nbsp;·&nbsp; Flechas ±5s (Ctrl ±10s · Ctrl+Shift ±60s) &nbsp;·&nbsp; Borde izq: Historial
           </p>
         </button>

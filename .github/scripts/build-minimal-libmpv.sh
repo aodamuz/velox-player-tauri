@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_ROOT="$(pwd)"
+REPO_ROOT="$(cygpath -u "$(pwd)")"
 OUT_DIR="${REPO_ROOT}/src-tauri/vendor/mpv/windows-x64"
-WORK_DIR="${RUNNER_TEMP:-/tmp}/velox-minimal-libmpv"
+BASE_TEMP="$(cygpath -u "${RUNNER_TEMP:-/tmp}")"
+WORK_DIR="${BASE_TEMP}/velox-minimal-libmpv"
 PREFIX="${WORK_DIR}/prefix"
+PREFIX_MIXED="$(cygpath -m "${PREFIX}")"
 SRC_DIR="${WORK_DIR}/src"
 
 FFMPEG_VER="7.1.1"
@@ -42,8 +44,20 @@ pacman -S --needed --noconfirm \
   mingw-w64-x86_64-fast_float \
   curl git tar xz make
 
-export PKG_CONFIG="$(cygpath -m /mingw64/bin/pkgconf.exe)"
-export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:/mingw64/lib/pkgconfig"
+unset MSYS2_ENV_CONV_EXCL || true
+MINGW_PREFIX_UNIX="$(cygpath -u "${MINGW_PREFIX:-/mingw64}")"
+MINGW_PREFIX_MIXED="$(cygpath -m "${MINGW_PREFIX_UNIX}")"
+export PKG_CONFIG="${MINGW_PREFIX_MIXED}/bin/pkgconf.exe"
+export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:${MINGW_PREFIX_UNIX}/lib/pkgconfig:${MINGW_PREFIX_UNIX}/share/pkgconfig"
+
+normalize_pc_files() {
+  local pc
+  for pc in "${PREFIX}/lib/pkgconfig/"*.pc; do
+    if [ -f "${pc}" ]; then
+      sed -i "s|${PREFIX}|${PREFIX_MIXED}|g" "${pc}"
+    fi
+  done
+}
 
 has_meson_opt() {
   local opt="$1"
@@ -72,7 +86,7 @@ cd "ffmpeg-${FFMPEG_VER}"
   --target-os=mingw32 \
   --enable-static \
   --disable-shared \
-  --pkg-config="/mingw64/bin/pkgconf.exe" \
+  --pkg-config="${MINGW_PREFIX_UNIX}/bin/pkgconf.exe" \
   --pkg-config-flags="--static" \
   --extra-cflags="-Os -ffunction-sections -fdata-sections" \
   --extra-ldflags="-Wl,--gc-sections" \
@@ -99,6 +113,7 @@ cd "ffmpeg-${FFMPEG_VER}"
 
 make -j"$(nproc)"
 make install
+normalize_pc_files
 
 echo "==> Building minimal static libplacebo ${LIBPLACEBO_VER} (OpenGL only)..."
 cd "${SRC_DIR}"
@@ -108,7 +123,7 @@ git clone --depth 1 --branch "${LIBPLACEBO_VER}" --recurse-submodules --shallow-
 cd "libplacebo-${LIBPLACEBO_VER}"
 
 LP_OPTS=(
-  --prefix="${PREFIX}"
+  --prefix="${PREFIX_MIXED}"
   --buildtype=minsize
   -Ddefault_library=static
   -Dprefer_static=true
@@ -134,6 +149,13 @@ add_opt_if_exists LP_OPTS fuzz false
 meson setup build "${LP_OPTS[@]}"
 ninja -C build
 ninja -C build install
+normalize_pc_files
+
+echo "==> Verifying pkg-config resolution via ${PKG_CONFIG}..."
+for mod in libavcodec libavformat libavutil libswscale libswresample libavfilter libplacebo libass; do
+  ver="$("${PKG_CONFIG}" --modversion "${mod}")"
+  echo "  ${mod} ${ver}"
+done
 
 echo "==> Building minimal shared libmpv-2.dll (${MPV_VER})..."
 cd "${SRC_DIR}"
@@ -146,7 +168,7 @@ cd "mpv-${MPV_VER#v}"
 sed -i 's/AV_OPT_TYPE_CHANNEL_LAYOUT/AV_OPT_TYPE_CHLAYOUT/g' filters/f_lavfi.c
 
 MPV_OPTS=(
-  --prefix="${PREFIX}"
+  --prefix="${PREFIX_MIXED}"
   --buildtype=minsize
   -Dprefer_static=true
   -Dc_std=gnu17
@@ -208,10 +230,27 @@ if [ -z "${BUILT_DLL}" ]; then
   exit 1
 fi
 
+rm -f "${OUT_DIR}/"*.dll
 cp "${BUILT_DLL}" "${OUT_DIR}/libmpv-2.dll"
 strip --strip-unneeded "${OUT_DIR}/libmpv-2.dll"
 
+copy_mingw_deps() {
+  local target="$1"
+  local dll_name
+  while IFS= read -r dll_name; do
+    [ -z "${dll_name}" ] && continue
+    local candidate="${MINGW_PREFIX_UNIX}/bin/${dll_name}"
+    if [ -f "${candidate}" ] && [ ! -f "${OUT_DIR}/${dll_name}" ]; then
+      echo "  Bundling transitive MSYS2 runtime DLL: ${dll_name}"
+      cp "${candidate}" "${OUT_DIR}/${dll_name}"
+      strip --strip-unneeded "${OUT_DIR}/${dll_name}" || true
+      copy_mingw_deps "${OUT_DIR}/${dll_name}"
+    fi
+  done < <(objdump -p "${target}" | sed -n 's/^[[:space:]]*DLL Name:[[:space:]]*\(.*\)/\1/p' | tr -d '\r')
+}
+copy_mingw_deps "${OUT_DIR}/libmpv-2.dll"
+
 echo "==> Minimal libmpv-2.dll size:"
-ls -lh "${OUT_DIR}/libmpv-2.dll"
+ls -lh "${OUT_DIR}/"*.dll
 echo "==> Runtime DLL imports:"
 objdump -p "${OUT_DIR}/libmpv-2.dll" | grep "DLL Name:" || true
