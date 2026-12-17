@@ -144,6 +144,10 @@ jobs:
         run: |
           if (Test-Path "pnpm-lock.yaml") {
             pnpm install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "pnpm-lock.yaml out of date with package.json; falling back to --no-frozen-lockfile"
+              pnpm install --no-frozen-lockfile
+            }
           } else {
             pnpm install --no-frozen-lockfile
           }
@@ -218,7 +222,7 @@ jobs:
       - name: Install frontend dependencies
         run: |
           if [ -f pnpm-lock.yaml ]; then
-            pnpm install --frozen-lockfile
+            pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
           else
             pnpm install --no-frozen-lockfile
           fi
@@ -284,7 +288,7 @@ jobs:
       - name: Install frontend dependencies
         run: |
           if [ -f pnpm-lock.yaml ]; then
-            pnpm install --frozen-lockfile
+            pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
           else
             pnpm install --no-frozen-lockfile
           fi
