@@ -1,0 +1,5 @@
+{
+  "name": "Velox Player",
+  "description": "Ultra-fast, minimal audio & video player with transparent 0 dB broadband audio compressor, left-edge history drawer, and full keyboard shortcuts.",
+  "requestFramePermissions": []
+}

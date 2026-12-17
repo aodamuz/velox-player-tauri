@@ -1,0 +1,113 @@
+import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
+import { listen, UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+
+export interface MpvStatePayload {
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+  eofReached: boolean;
+}
+
+export const MEDIA_EXTENSIONS = [
+  'mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'ogv', '3gp', 'mpeg', 'mpg', 'ts', 'flv',
+  'mp3', 'flac', 'wav', 'aac', 'm4a', 'ogg', 'opus', 'wma', 'alac', 'weba',
+];
+
+export async function detectMpvBackend(): Promise<boolean> {
+  if (!isTauri()) return false;
+  try {
+    const available = await invoke<boolean>('mpv_is_available');
+    if (available) {
+      await invoke('mpv_init');
+    }
+    return available;
+  } catch {
+    return false;
+  }
+}
+
+export async function takePendingFiles(): Promise<string[]> {
+  if (!isTauri()) return [];
+  try {
+    return await invoke<string[]>('take_pending_files');
+  } catch {
+    return [];
+  }
+}
+
+export async function listenOpenFiles(cb: (paths: string[]) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  return listen<string[]>('velox://open-files', (e) => {
+    if (Array.isArray(e.payload) && e.payload.length > 0) {
+      cb(e.payload);
+    }
+  });
+}
+
+export async function listenNativeDrop(
+  onHover: (hovering: boolean) => void,
+  onDrop: (paths: string[]) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  return getCurrentWebview().onDragDropEvent((event) => {
+    if (event.payload.type === 'enter' || event.payload.type === 'over') {
+      onHover(true);
+    } else if (event.payload.type === 'leave') {
+      onHover(false);
+    } else if (event.payload.type === 'drop') {
+      onHover(false);
+      if (event.payload.paths.length > 0) {
+        onDrop(event.payload.paths);
+      }
+    }
+  });
+}
+
+export async function openNativeMediaDialog(): Promise<string[] | null> {
+  if (!isTauri()) return null;
+  const selected = await openDialog({
+    multiple: true,
+    filters: [
+      {
+        name: 'Audio & Video',
+        extensions: MEDIA_EXTENSIONS,
+      },
+    ],
+  });
+  if (!selected) return null;
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export function resolveWebMediaUrl(path: string): string {
+  return isTauri() ? convertFileSrc(path) : path;
+}
+
+export async function setNativeFullscreen(fullscreen: boolean): Promise<boolean> {
+  if (!isTauri()) return false;
+  try {
+    const win = getCurrentWindow();
+    await win.setFullscreen(fullscreen);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function listenMpvState(cb: (state: MpvStatePayload) => void): Promise<UnlistenFn> {
+  return listen<MpvStatePayload>('mpv://state', (e) => cb(e.payload));
+}
+
+export const mpvApi = {
+  load: (path: string) => invoke<void>('mpv_load', { path }),
+  playPause: (play?: boolean) => invoke<void>('mpv_play_pause', { play: play ?? null }),
+  seek: (seconds: number, relative: boolean) => invoke<void>('mpv_seek', { seconds, relative }),
+  frameStep: (forward: boolean) => invoke<void>('mpv_frame_step', { forward }),
+  setVolume: (volume: number, muted: boolean) => invoke<void>('mpv_set_volume', { volume, muted }),
+  setSpeed: (speed: number) => invoke<void>('mpv_set_speed', { speed }),
+  setLoop: (looping: boolean) => invoke<void>('mpv_set_loop', { looping }),
+  setCompressor: (enabled: boolean) => invoke<void>('mpv_set_compressor', { enabled }),
+  stop: () => invoke<void>('mpv_stop'),
+};

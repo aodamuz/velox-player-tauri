@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0b0f17;
+    color: #f1f5f9;
+    font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Roboto", sans-serif;
+    user-select: none;
+    overflow: hidden;
+  }
+
+  html.velox-mpv-video,
+  html.velox-mpv-video body,
+  html.velox-mpv-video #root {
+    background-color: transparent !important;
+  }
+}
+
+/* Custom thin scrollbar for history drawer */
+.velox-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.velox-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.velox-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+.velox-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.5);
+}

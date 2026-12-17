@@ -1,0 +1,161 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Velox Player",
+  "version": "1.1.0",
+  "identifier": "com.veloxplayer.app",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:3000",
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Velox Player",
+        "width": 1280,
+        "height": 720,
+        "minWidth": 640,
+        "minHeight": 360,
+        "resizable": true,
+        "fullscreen": false,
+        "transparent": true
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["mp4", "m4v"],
+        "name": "MPEG-4 Video",
+        "mimeType": "video/mp4",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["mkv"],
+        "name": "Matroska Video",
+        "mimeType": "video/x-matroska",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["webm"],
+        "name": "WebM Video",
+        "mimeType": "video/webm",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["mov"],
+        "name": "QuickTime Movie",
+        "mimeType": "video/quicktime",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["avi"],
+        "name": "AVI Video",
+        "mimeType": "video/x-msvideo",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["wmv"],
+        "name": "Windows Media Video",
+        "mimeType": "video/x-ms-wmv",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["ogv"],
+        "name": "Ogg Video",
+        "mimeType": "video/ogg",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["3gp"],
+        "name": "3GPP Video",
+        "mimeType": "video/3gpp",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["mpeg", "mpg"],
+        "name": "MPEG Video",
+        "mimeType": "video/mpeg",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["ts", "flv"],
+        "name": "Video Stream",
+        "mimeType": "video/mp2t",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["mp3"],
+        "name": "MP3 Audio",
+        "mimeType": "audio/mpeg",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["flac"],
+        "name": "FLAC Audio",
+        "mimeType": "audio/flac",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["wav"],
+        "name": "WAV Audio",
+        "mimeType": "audio/wav",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["aac"],
+        "name": "AAC Audio",
+        "mimeType": "audio/aac",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["m4a", "alac"],
+        "name": "MPEG-4 Audio",
+        "mimeType": "audio/mp4",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["ogg", "opus"],
+        "name": "Ogg/Opus Audio",
+        "mimeType": "audio/ogg",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["wma"],
+        "name": "Windows Media Audio",
+        "mimeType": "audio/x-ms-wma",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["weba"],
+        "name": "WebM Audio",
+        "mimeType": "audio/webm",
+        "role": "Viewer"
+      }
+    ],
+    "iOS": {
+      "minimumSystemVersion": "15.0"
+    },
+    "android": {
+      "debugApplicationIdSuffix": ".debug"
+    }
+  }
+}

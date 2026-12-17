@@ -1,0 +1,34 @@
+# Frontend dependencies and build output
+/node_modules/
+/dist/
+
+# Rust build artifacts
+/target/
+
+# Inno Setup output
+/installer/Output/
+
+# CI release packages
+/dist-release/
+/dist-source/
+
+# CI-generated libmpv files
+/mpv-dev.7z
+/mpv-dev/
+/mpv.def
+/src-tauri/vendor/mpv/windows-x64/
+/src-tauri/tauri.windows.ci.json
+
+# CI iOS packaging output
+/Payload/
+/VeloxPlayer-unsigned.ipa
+
+# Local Windows signing certificates
+*.pfx
+*.p12
+
+# Windows and Visual Studio user files
+Thumbs.db
+*.user
+*.suo
+*.pdb
