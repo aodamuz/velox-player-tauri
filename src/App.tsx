@@ -44,6 +44,7 @@ import {
   isAbortError,
   resolveHistoryEntryPath,
   resolvePlaybackBackend,
+  shouldShowVideoEnginePrompt,
   shouldUseTransparentWebview,
 } from './playerState';
 import {
@@ -250,11 +251,17 @@ export function App() {
   );
   const isMpvMode = playbackBackend === 'video-mpv';
   const needsMpvInstall = playbackBackend === 'video-needs-mpv';
+  const showVideoPrompt = shouldShowVideoEnginePrompt(
+    needsMpvInstall,
+    isMpvMode,
+    videoEngine.isBusyInstalling,
+  );
   const isHtmlEngineActive =
     playbackBackend === 'audio-html' || playbackBackend === 'video-html-web';
   const isMpvModeRef = useRef<boolean>(false);
   isMpvModeRef.current = isMpvMode;
-  const transparentMpvSurface = shouldUseTransparentWebview(isMpvMode, hasVideo);
+  const transparentMpvSurface =
+    shouldUseTransparentWebview(isMpvMode, hasVideo) && !showVideoPrompt;
 
   useEffect(() => {
     setMpvActiveHint(isMpvMode);
@@ -795,7 +802,7 @@ export function App() {
     hasSource,
     hasVideo,
     isMpvMode,
-    needsMpvInstall,
+    needsMpvInstall: showVideoPrompt,
     isPlaying,
     muted,
     playlistLength: playlist.length,
@@ -1196,7 +1203,7 @@ export function App() {
     }
   }, [handleAction]);
 
-  const showControlBar = hasSource && !needsMpvInstall;
+  const showControlBar = hasSource && !showVideoPrompt;
   const showControls =
     showControlBar &&
     (!hasVideo ||
@@ -1211,7 +1218,7 @@ export function App() {
 
   const hideCursor =
     hasVideo &&
-    !needsMpvInstall &&
+    !showVideoPrompt &&
     isPlaying &&
     !showControls &&
     !drawerOpen &&
@@ -1315,7 +1322,7 @@ export function App() {
       />
 
       {/* Video Engine: native libmpv transparent hit-surface (desktop video 4K60) */}
-      {isMpvMode && hasVideo && (
+      {isMpvMode && hasVideo && !showVideoPrompt && (
         <div
           onClick={handleStagePrimaryClick}
           onDblClick={() => {
@@ -1327,8 +1334,8 @@ export function App() {
         />
       )}
 
-      {/* Video Engine: prompt to download libmpv when missing on desktop (never falls back to HTML) */}
-      {needsMpvInstall && currentItem && (
+      {/* Video Engine: prompt to download & initialize libmpv on desktop (never falls back to HTML) */}
+      {showVideoPrompt && currentItem && (
         <LazyVideoEnginePrompt
           title={currentItem.title}
           installState={videoEngine.installState}
@@ -1409,7 +1416,7 @@ export function App() {
       )}
 
       {/* Now-Playing Top Bar (active video only; audio uses center stage title) */}
-      {hasSource && hasVideo && !needsMpvInstall && currentItem && (
+      {hasSource && hasVideo && !showVideoPrompt && currentItem && (
         <header
           className={`pointer-events-none fixed top-0 inset-x-0 z-20 pl-5 pt-[max(1rem,env(safe-area-inset-top))] pb-4 flex items-center justify-between gap-4 transition-opacity duration-100 bg-gradient-to-b from-black/75 to-transparent ${
             showHistoryButton ? 'pr-36' : 'pr-5'

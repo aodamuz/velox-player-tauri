@@ -77,6 +77,44 @@ export function shouldBlockHtmlVideoOnDesktop(
   return resolvePlaybackBackend(isDesktop, mpvAvailable, item) === 'video-needs-mpv';
 }
 
+export type VideoEngineInstallStatus =
+  | 'idle'
+  | 'checking'
+  | 'downloading'
+  | 'extracting'
+  | 'verifying'
+  | 'initializing'
+  | 'done'
+  | 'cancelled'
+  | 'error';
+
+export function isVideoEngineInstallBusy(status: VideoEngineInstallStatus): boolean {
+  return (
+    status === 'checking' ||
+    status === 'downloading' ||
+    status === 'extracting' ||
+    status === 'verifying' ||
+    status === 'initializing'
+  );
+}
+
+export function isVideoEngineIndeterminate(status: VideoEngineInstallStatus): boolean {
+  return (
+    status === 'checking' ||
+    status === 'extracting' ||
+    status === 'verifying' ||
+    status === 'initializing'
+  );
+}
+
+export function shouldShowVideoEnginePrompt(
+  needsMpvInstall: boolean,
+  isMpvMode: boolean,
+  isBusyInstalling: boolean,
+): boolean {
+  return needsMpvInstall || (isMpvMode && isBusyInstalling);
+}
+
 export function shouldAllowMpvFallbackOnError(
   mpvAvailable: boolean,
   item: { isAudio: boolean; path?: string; id: string } | null,

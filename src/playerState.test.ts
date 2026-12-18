@@ -7,13 +7,16 @@ import {
   getNextPlaylistIndexOnEnd,
   isAbortError,
   isFatalMpvInitError,
+  isVideoEngineIndeterminate,
+  isVideoEngineInstallBusy,
   resolveHistoryEntryPath,
   resolvePlaybackBackend,
   shouldAllowMpvFallbackOnError,
   shouldAttachHtmlAudioGraph,
   shouldBlockHtmlVideoOnDesktop,
-  shouldShutdownMpv,
   shouldShowHistoryButton,
+  shouldShowVideoEnginePrompt,
+  shouldShutdownMpv,
   shouldUseMpvForMedia,
   shouldUseTransparentWebview,
 } from './playerState';
@@ -297,4 +300,28 @@ test('resolvePlaybackBackend strictly separates audio, desktop native 4K60 video
   // Web browser video stays on HTML5
   assert.equal(resolvePlaybackBackend(false, false, { isAudio: false }), 'video-html-web');
   assert.equal(shouldBlockHtmlVideoOnDesktop(false, false, { isAudio: false }), false);
+});
+
+test('video engine install prompt stays visible through extraction, verifying, and initializing', () => {
+  assert.equal(isVideoEngineInstallBusy('idle'), false);
+  assert.equal(isVideoEngineInstallBusy('checking'), true);
+  assert.equal(isVideoEngineInstallBusy('downloading'), true);
+  assert.equal(isVideoEngineInstallBusy('extracting'), true);
+  assert.equal(isVideoEngineInstallBusy('verifying'), true);
+  assert.equal(isVideoEngineInstallBusy('initializing'), true);
+  assert.equal(isVideoEngineInstallBusy('done'), false);
+  assert.equal(isVideoEngineInstallBusy('cancelled'), false);
+  assert.equal(isVideoEngineInstallBusy('error'), false);
+
+  assert.equal(isVideoEngineIndeterminate('downloading'), false);
+  assert.equal(isVideoEngineIndeterminate('checking'), true);
+  assert.equal(isVideoEngineIndeterminate('extracting'), true);
+  assert.equal(isVideoEngineIndeterminate('verifying'), true);
+  assert.equal(isVideoEngineIndeterminate('initializing'), true);
+
+  assert.equal(shouldShowVideoEnginePrompt(true, false, false), true);
+  assert.equal(shouldShowVideoEnginePrompt(true, false, true), true);
+  assert.equal(shouldShowVideoEnginePrompt(false, true, true), true);
+  assert.equal(shouldShowVideoEnginePrompt(false, true, false), false);
+  assert.equal(shouldShowVideoEnginePrompt(false, false, true), false);
 });

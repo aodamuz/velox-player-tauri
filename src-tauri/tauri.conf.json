@@ -45,6 +45,22 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "fileAssociations": [
+      {
+        "ext": ["mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "ogv", "3gp", "mpeg", "mpg", "ts", "flv"],
+        "name": "Velox Video",
+        "description": "Archivo de video compatible con Velox Player",
+        "role": "Viewer",
+        "mimeType": "video/*"
+      },
+      {
+        "ext": ["mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "alac", "weba"],
+        "name": "Velox Audio",
+        "description": "Archivo de audio compatible con Velox Player",
+        "role": "Viewer",
+        "mimeType": "audio/*"
+      }
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",

@@ -272,7 +272,7 @@ pub async fn mpv_ensure_binary(
             "checking",
             0,
             0,
-            0.0,
+            0.02,
             Some("Buscando última versión de libmpv (4K60 D3D11)...".to_string()),
         );
 
@@ -366,7 +366,7 @@ pub async fn mpv_ensure_binary(
                         "downloading",
                         size,
                         total_bytes,
-                        ratio * 0.85,
+                        0.05 + ratio * 0.70,
                         Some("Descargando motor de video libmpv...".to_string()),
                     );
                 }
@@ -396,30 +396,58 @@ pub async fn mpv_ensure_binary(
             return Err(msg);
         }
 
-        emit_progress(
-            &app_clone,
-            "extracting",
-            last_reported,
-            last_reported.max(total_bytes),
-            0.88,
-            Some("Extrayendo libmpv-2.dll...".to_string()),
-        );
-
+        let final_bytes = last_reported.max(total_bytes);
         std::fs::create_dir_all(&extract_dir)
             .map_err(|e| format!("No se pudo preparar la extracción temporal: {e}"))?;
 
         let (extractor_exe, delete_extractor) = match find_system_7z() {
             Some(path) => (path, false),
-            None => match download_temp_7zr(&extract_dir) {
-                Ok(path) => (path, true),
-                Err(e) => {
-                    let _ = std::fs::remove_file(&temp_7z);
-                    let _ = std::fs::remove_dir_all(&extract_dir);
-                    emit_progress(&app_clone, "error", 0, 0, 0.0, Some(e.clone()));
-                    return Err(e);
+            None => {
+                emit_progress(
+                    &app_clone,
+                    "extracting",
+                    final_bytes,
+                    final_bytes,
+                    0.78,
+                    Some("Descargando extractor 7-Zip...".to_string()),
+                );
+                match download_temp_7zr(&extract_dir) {
+                    Ok(path) => (path, true),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&temp_7z);
+                        let _ = std::fs::remove_dir_all(&extract_dir);
+                        emit_progress(&app_clone, "error", 0, 0, 0.0, Some(e.clone()));
+                        return Err(e);
+                    }
                 }
-            },
+            }
         };
+
+        if cancel_flag.load(Ordering::Relaxed) {
+            if delete_extractor {
+                let _ = std::fs::remove_file(&extractor_exe);
+            }
+            let _ = std::fs::remove_file(&temp_7z);
+            let _ = std::fs::remove_dir_all(&extract_dir);
+            emit_progress(
+                &app_clone,
+                "cancelled",
+                final_bytes,
+                final_bytes,
+                0.0,
+                Some("Descarga cancelada.".to_string()),
+            );
+            return Err("Descarga cancelada por el usuario.".to_string());
+        }
+
+        emit_progress(
+            &app_clone,
+            "extracting",
+            final_bytes,
+            final_bytes,
+            0.84,
+            Some("Descomprimiendo libmpv-2.dll...".to_string()),
+        );
 
         let mut ext = Command::new(&extractor_exe);
         configure_cmd(&mut ext);
@@ -435,28 +463,92 @@ pub async fn mpv_ensure_binary(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
 
-        let ext_out = ext.output();
+        let ext_result: Result<std::process::ExitStatus, String> = match ext.spawn() {
+            Ok(mut ext_child) => {
+                let ext_stderr_pipe = ext_child.stderr.take();
+                let ext_stderr_handle = ext_stderr_pipe.map(|pipe| {
+                    std::thread::spawn(move || {
+                        let mut buf = String::new();
+                        let _ = std::io::Read::read_to_string(&mut BufReader::new(pipe), &mut buf);
+                        buf
+                    })
+                });
+
+                let mut current_progress = 0.84_f64;
+                let mut tick = 0u32;
+                let status_res = loop {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        let _ = ext_child.kill();
+                        let _ = ext_child.wait();
+                        let _ = ext_stderr_handle.and_then(|h| h.join().ok());
+                        if delete_extractor {
+                            let _ = std::fs::remove_file(&extractor_exe);
+                        }
+                        let _ = std::fs::remove_file(&temp_7z);
+                        let _ = std::fs::remove_dir_all(&extract_dir);
+                        emit_progress(
+                            &app_clone,
+                            "cancelled",
+                            final_bytes,
+                            final_bytes,
+                            0.0,
+                            Some("Descarga cancelada.".to_string()),
+                        );
+                        return Err("Descarga cancelada por el usuario.".to_string());
+                    }
+
+                    match ext_child.try_wait() {
+                        Ok(Some(status)) => {
+                            let err = ext_stderr_handle
+                                .and_then(|h| h.join().ok())
+                                .unwrap_or_default()
+                                .trim()
+                                .to_string();
+                            if status.success() {
+                                break Ok(status);
+                            }
+                            break Err(if err.is_empty() {
+                                "Error al descomprimir libmpv-2.dll.".to_string()
+                            } else {
+                                format!("Error al descomprimir libmpv-2.dll: {err}")
+                            });
+                        }
+                        Ok(None) => {
+                            std::thread::sleep(Duration::from_millis(250));
+                            tick = tick.saturating_add(1);
+                            let next_progress = (0.84 + (tick as f64 * 0.0025)).min(0.89);
+                            if next_progress > current_progress + 0.002 {
+                                current_progress = next_progress;
+                                emit_progress(
+                                    &app_clone,
+                                    "extracting",
+                                    final_bytes,
+                                    final_bytes,
+                                    current_progress,
+                                    Some("Descomprimiendo libmpv-2.dll...".to_string()),
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            let _ = ext_stderr_handle.and_then(|h| h.join().ok());
+                            break Err(format!("No se pudo esperar al extractor .7z: {e}"));
+                        }
+                    }
+                };
+                status_res
+            }
+            Err(e) => Err(format!("No se pudo ejecutar el extractor .7z: {e}")),
+        };
+
         if delete_extractor {
             let _ = std::fs::remove_file(&extractor_exe);
         }
         let _ = std::fs::remove_file(&temp_7z);
 
-        let extracted_dll = match ext_out {
-            Ok(out) if out.status.success() => find_extracted_dll(&extract_dir, 0),
-            Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let extracted_dll = match ext_result {
+            Ok(_) => find_extracted_dll(&extract_dir, 0),
+            Err(msg) => {
                 let _ = std::fs::remove_dir_all(&extract_dir);
-                let msg = if err.is_empty() {
-                    "Error al descomprimir libmpv-2.dll.".to_string()
-                } else {
-                    format!("Error al descomprimir libmpv-2.dll: {err}")
-                };
-                emit_progress(&app_clone, "error", 0, 0, 0.0, Some(msg.clone()));
-                return Err(msg);
-            }
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&extract_dir);
-                let msg = format!("No se pudo ejecutar el extractor .7z: {e}");
                 emit_progress(&app_clone, "error", 0, 0, 0.0, Some(msg.clone()));
                 return Err(msg);
             }
@@ -483,9 +575,9 @@ pub async fn mpv_ensure_binary(
         emit_progress(
             &app_clone,
             "verifying",
-            last_reported,
-            last_reported,
-            0.96,
+            final_bytes,
+            final_bytes,
+            0.90,
             Some("Verificando libmpv-2.dll...".to_string()),
         );
 
@@ -502,10 +594,10 @@ pub async fn mpv_ensure_binary(
         emit_progress(
             &app_clone,
             "done",
-            last_reported,
-            last_reported,
-            1.0,
-            Some("Motor de video 4K60 (libmpv) listo.".to_string()),
+            final_bytes,
+            final_bytes,
+            0.92,
+            Some("Inicializando motor de video 4K60...".to_string()),
         );
         Ok(true)
     })
