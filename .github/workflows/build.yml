@@ -1,4 +1,4 @@
-name: Build & Release Velox Player
+name: Build & Release Velox Player (Windows)
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       create_release:
-        description: 'Publish GitHub Release with binaries and source code'
+        description: 'Publish GitHub Release with Windows installers and source code'
         required: false
         type: boolean
         default: true
@@ -45,16 +45,34 @@ jobs:
         with:
           node-version: 22
 
-      - name: Analyze change depth and resolve next SemVer
+      - name: Analyze change depth and bump version
         id: bump
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.actor != 'github-actions[bot]'
         run: |
-          node .github/scripts/bump-version.mjs --no-write
+          node .github/scripts/bump-version.mjs
+
+      - name: Commit version bump and push GitHub tag
+        id: push_release
+        if: steps.bump.outputs.bumped == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${{ steps.bump.outputs.tag_name }} [skip ci]"
+            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}" || echo "Warning: branch push skipped (protected branch)"
+          fi
+          git tag -a "${{ steps.bump.outputs.tag_name }}" -m "Release ${{ steps.bump.outputs.tag_name }}"
+          git push origin "${{ steps.bump.outputs.tag_name }}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Resolve build ref and tag
         id: resolve
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+          if [ -n "${{ steps.push_release.outputs.sha }}" ]; then
+            echo "release_sha=${{ steps.push_release.outputs.sha }}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${{ steps.bump.outputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             echo "release_sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
             echo "tag_name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           elif [ -n "${{ github.event.pull_request.head.sha }}" ]; then
@@ -93,39 +111,106 @@ jobs:
         with:
           arch: x64
 
-      - name: Cache minimal libmpv (Windows x64)
+      - name: Resolve latest Windows x64 libmpv dev package
+        id: mpv-release
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $headers = @{
+            "Accept"     = "application/vnd.github+json"
+            "User-Agent" = "velox-player-ci"
+          }
+          if ($env:GITHUB_TOKEN) {
+            $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN"
+          }
+          $release = Invoke-RestMethod `
+            -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" `
+            -Headers $headers
+          $asset = $release.assets |
+            Where-Object { $_.name -match '^mpv-dev-x86_64-\d{8}-git-[0-9a-f]+\.7z$' } |
+            Select-Object -First 1
+          if (-not $asset) {
+            $asset = $release.assets |
+              Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' -and $_.name -notmatch 'v3' } |
+              Select-Object -First 1
+          }
+          if (-not $asset) {
+            throw "Could not find Windows x64 mpv-dev archive in latest shinchiro/mpv-winbuild-cmake release"
+          }
+          Write-Host "Selected libmpv asset: $($asset.name)"
+          "asset_name=$($asset.name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "download_url=$($asset.browser_download_url)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Cache prebuilt libmpv (Windows x64)
         id: cache-libmpv
         uses: actions/cache@v6
         with:
           path: src-tauri/vendor/mpv/windows-x64
-          key: windows-x64-minimal-libmpv-v1-${{ hashFiles('.github/scripts/build-minimal-libmpv.sh') }}
+          key: windows-x64-shinchiro-libmpv-v1-${{ steps.mpv-release.outputs.asset_name }}
 
-      - name: Set up MSYS2 (MINGW64)
+      - name: Download and extract libmpv-2.dll (Windows x64)
         if: steps.cache-libmpv.outputs.cache-hit != 'true'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: true
-
-      - name: Build minimal libmpv-2.dll (Windows x64)
-        if: steps.cache-libmpv.outputs.cache-hit != 'true'
-        shell: msys2 {0}
-        run: bash .github/scripts/build-minimal-libmpv.sh
-
-      - name: Generate mpv.lib import library (Windows x64)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "src-tauri/vendor/mpv/windows-x64" | Out-Null
-          $exports = dumpbin /exports "src-tauri/vendor/mpv/windows-x64/libmpv-2.dll" |
-            Select-String -Pattern '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+([^\s]+)' |
-            ForEach-Object { $_.Matches.Groups[1].Value }
-          if (-not $exports -or $exports.Count -eq 0) {
-            throw "Failed to extract exports from src-tauri/vendor/mpv/windows-x64/libmpv-2.dll"
+          $outDir = "src-tauri/vendor/mpv/windows-x64"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "velox-mpv-dev"
+          $archivePath = Join-Path $tmpDir "${{ steps.mpv-release.outputs.asset_name }}"
+          New-Item -ItemType Directory -Force -Path $outDir, $tmpDir | Out-Null
+
+          Invoke-WebRequest -Uri "${{ steps.mpv-release.outputs.download_url }}" -OutFile $archivePath
+
+          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue)?.Source
+          if (-not $sevenZip -and (Test-Path "C:\Program Files\7-Zip\7z.exe")) {
+            $sevenZip = "C:\Program Files\7-Zip\7z.exe"
           }
-          @("LIBRARY libmpv-2.dll", "EXPORTS") + $exports | Set-Content "mpv.def" -Encoding Ascii
-          lib /def:mpv.def /machine:x64 /out:src-tauri/vendor/mpv/windows-x64/mpv.lib
-          if ($LASTEXITCODE -ne 0) { throw "lib.exe failed with exit code $LASTEXITCODE" }
-          Remove-Item "mpv.def" -ErrorAction SilentlyContinue
+          if (-not $sevenZip) {
+            throw "7-Zip executable not found on runner"
+          }
+
+          & $sevenZip x $archivePath "-o$tmpDir\extracted" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z extraction failed with exit code $LASTEXITCODE" }
+
+          $dll = Get-ChildItem -Path "$tmpDir\extracted" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $dll) {
+            throw "libmpv-2.dll was not found inside ${{ steps.mpv-release.outputs.asset_name }}"
+          }
+
+          Copy-Item -Path $dll.FullName -Destination (Join-Path $outDir "libmpv-2.dll") -Force
+          Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+          Get-Item (Join-Path $outDir "libmpv-2.dll") | Select-Object Name, Length
+
+      - name: Generate and verify MSVC mpv.lib import library
+        shell: pwsh
+        run: |
+          $outDir = "src-tauri/vendor/mpv/windows-x64"
+          $dllPath = Join-Path $outDir "libmpv-2.dll"
+          $libPath = Join-Path $outDir "mpv.lib"
+          $defPath = Join-Path $env:RUNNER_TEMP "mpv.def"
+
+          if (-not (Test-Path $dllPath)) {
+            throw "Missing required DLL at $dllPath"
+          }
+
+          if (-not (Test-Path $libPath)) {
+            $exports = dumpbin /exports $dllPath |
+              Select-String -Pattern '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+([A-Za-z0-9_@$.]+)\s*$' |
+              ForEach-Object { $_.Matches.Groups[1].Value } |
+              Sort-Object -Unique
+            if (-not $exports -or $exports.Count -eq 0) {
+              throw "Failed to extract exported symbols from $dllPath"
+            }
+            @("LIBRARY libmpv-2.dll", "EXPORTS") + ($exports | ForEach-Object { "  $_" }) |
+              Set-Content -Path $defPath -Encoding Ascii
+            lib /def:$defPath /name:libmpv-2.dll /machine:x64 /out:$libPath
+            if ($LASTEXITCODE -ne 0) { throw "lib.exe failed with exit code $LASTEXITCODE" }
+            Remove-Item $defPath -Force -ErrorAction SilentlyContinue
+          }
+
+          if (-not (Test-Path $libPath) -or (Get-Item $libPath).Length -eq 0) {
+            throw "Generated import library $libPath is missing or empty"
+          }
+          Get-Item $dllPath, $libPath | Select-Object Name, Length
 
       - name: Install frontend dependencies
         shell: pwsh
@@ -141,28 +226,25 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Apply resolved version to build manifests
-        if: needs.prepare-version.outputs.version != ''
-        shell: pwsh
-        run: node .github/scripts/bump-version.mjs --set-version "${{ needs.prepare-version.outputs.version }}"
-
       - name: Build Tauri app (Windows x64)
         shell: pwsh
         env:
           LIBMPV_DIR: ${{ github.workspace }}\src-tauri\vendor\mpv\windows-x64
         run: |
-          '{"bundle":{"resources":{"vendor/mpv/windows-x64/*.dll":"./"}}}' | Set-Content src-tauri/tauri.windows.ci.json -Encoding Ascii
-          pnpm tauri build --config src-tauri/tauri.windows.ci.json
+          $ciConfig = '{"bundle":{"resources":{"vendor/mpv/windows-x64/libmpv-2.dll":"libmpv-2.dll"}}}'
+          Set-Content -Path "src-tauri/tauri.windows.ci.json" -Value $ciConfig -Encoding Ascii
+          pnpm tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.ci.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Locate Windows x64 binaries
+      - name: Locate Windows x64 installers
         id: locate
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
-          $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          $bundleRoot = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
+          $exe = Get-ChildItem -Path (Join-Path $bundleRoot "nsis") -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $msi = Get-ChildItem -Path (Join-Path $bundleRoot "msi") -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe -or -not $msi) {
-            throw "Expected .exe and .msi installers were not generated"
+            throw "Expected .exe and .msi installers were not found under $bundleRoot"
           }
           "exe_path=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "msi_path=$($msi.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -177,182 +259,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: ${{ steps.locate.outputs.msi_path }}
-          archive: false
-
-  build-linux-x64:
-    needs: prepare-version
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare-version.outputs.release_sha }}
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12.29.0
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install Linux system & libmpv dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libssl-dev \
-            libmpv-dev
-
-      - name: Install frontend dependencies
-        run: |
-          if [ -f pnpm-lock.yaml ]; then
-            pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
-          else
-            pnpm install --no-frozen-lockfile
-          fi
-
-      - name: Apply resolved version to build manifests
-        if: needs.prepare-version.outputs.version != ''
-        run: node .github/scripts/bump-version.mjs --set-version "${{ needs.prepare-version.outputs.version }}"
-
-      - name: Build Tauri app (Linux x64)
-        run: pnpm tauri build
-
-      - name: Locate Linux x64 packages
-        id: locate
-        run: |
-          DEB_PATH=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name "*.deb" | head -n 1)
-          APPIMAGE_PATH=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name "*.AppImage" | head -n 1)
-          if [ -z "$DEB_PATH" ] || [ -z "$APPIMAGE_PATH" ]; then
-            echo "Expected .deb and .AppImage packages were not generated"
-            exit 1
-          fi
-          echo "deb_path=$DEB_PATH" >> "$GITHUB_OUTPUT"
-          echo "appimage_path=$APPIMAGE_PATH" >> "$GITHUB_OUTPUT"
-
-      - name: Upload Linux x64 .deb package (unzipped)
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ steps.locate.outputs.deb_path }}
-          archive: false
-
-      - name: Upload Linux x64 .AppImage (unzipped)
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ steps.locate.outputs.appimage_path }}
-          archive: false
-
-  build-ios-ipa:
-    needs: prepare-version
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare-version.outputs.release_sha }}
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12.29.0
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios, aarch64-apple-ios-sim
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Ensure CocoaPods is available
-        run: |
-          if ! command -v pod >/dev/null 2>&1; then
-            brew install cocoapods
-          fi
-
-      - name: Install frontend dependencies
-        run: |
-          if [ -f pnpm-lock.yaml ]; then
-            pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
-          else
-            pnpm install --no-frozen-lockfile
-          fi
-
-      - name: Apply resolved version to build manifests
-        if: needs.prepare-version.outputs.version != ''
-        run: node .github/scripts/bump-version.mjs --set-version "${{ needs.prepare-version.outputs.version }}"
-
-      - name: Initialize Tauri iOS project
-        run: pnpm tauri ios init --ci
-
-      - name: Sync Velox Player iOS icons into Xcode Asset Catalog
-        run: |
-          if [ -d "src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset" ]; then
-            cp -f src-tauri/icons/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
-          fi
-
-      - name: Build unsigned iOS app
-        env:
-          CI: 'true'
-        run: |
-          if ! pnpm tauri ios build --no-sign --ci; then
-            echo "Fallback to direct unsigned xcodebuild..."
-            XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" -type d | head -n 1)
-            if [ -z "$XCODEPROJ" ]; then
-              echo "Could not locate generated .xcodeproj"
-              exit 1
-            fi
-            SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1; next} flag && NF{print $0}' | grep -E '_iOS$' | head -n 1 | xargs)
-            if [ -z "$SCHEME" ]; then
-              SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1; next} flag && NF{print $0; exit}' | xargs)
-            fi
-            xcodebuild build \
-              -project "$XCODEPROJ" \
-              -scheme "$SCHEME" \
-              -sdk iphoneos \
-              -destination "generic/platform=iOS" \
-              -configuration Release \
-              -derivedDataPath src-tauri/gen/apple/DerivedData \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGN_IDENTITY=""
-          fi
-
-      - name: Package unsigned IPA for AltStore / SideStore
-        run: |
-          APP_PATH=$(find src-tauri/gen/apple -name "*.app" -type d | head -n 1)
-          if [ -z "$APP_PATH" ]; then
-            APP_PATH=$(find src-tauri/target/aarch64-apple-ios -name "*.app" -type d | head -n 1)
-          fi
-          if [ -z "$APP_PATH" ]; then
-            APP_PATH=$(find "$HOME/Library/Developer/Xcode/DerivedData" -name "Velox*.app" -type d 2>/dev/null | head -n 1)
-          fi
-          if [ -z "$APP_PATH" ]; then
-            echo "Could not locate built .app bundle"
-            exit 1
-          fi
-          echo "Packaging $APP_PATH"
-          mkdir -p Payload
-          cp -R "$APP_PATH" Payload/
-          zip -r VeloxPlayer-unsigned.ipa Payload
-          rm -rf Payload
-
-      - name: Upload unsigned iOS IPA (unzipped)
-        uses: actions/upload-artifact@v7
-        with:
-          path: VeloxPlayer-unsigned.ipa
           archive: false
 
   package-source:
@@ -373,7 +279,7 @@ jobs:
           archive: false
 
   release:
-    needs: [prepare-version, build-windows-x64, build-linux-x64, build-ios-ipa, package-source]
+    needs: [prepare-version, build-windows-x64, package-source]
     if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.create_release) && (github.event_name != 'push' || needs.prepare-version.outputs.bumped == 'true' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-24.04
     permissions:
@@ -384,7 +290,7 @@ jobs:
           ref: ${{ needs.prepare-version.outputs.release_sha }}
           fetch-depth: 0
 
-      - name: Download all built binary artifacts
+      - name: Download Windows build artifacts
         uses: actions/download-artifact@v8
         with:
           path: release-assets
@@ -411,7 +317,7 @@ jobs:
           fi
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release (creates v* tag + raw binaries + source code zip/tar.gz)
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -424,6 +330,3 @@ jobs:
           files: |
             release-assets/*.exe
             release-assets/*.msi
-            release-assets/*.deb
-            release-assets/*.AppImage
-            release-assets/*.ipa

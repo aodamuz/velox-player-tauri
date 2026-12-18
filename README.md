@@ -1,13 +1,13 @@
 # Velox Player
 
-Ultra-fast, minimal cross-platform audio & video player built with **Tauri v2**, **Preact**, **Tailwind CSS v4**, and **libmpv**.
+Ultra-fast, minimal Windows audio & video player built with **Tauri v2**, **Preact**, **Tailwind CSS v4**, and **libmpv**.
 
 ## Key Capabilities
 
-- **Hardware-Accelerated Engine (`libmpv` + Web fallback)**: Uses a minimal, statically linked `libmpv` (`vo=gpu`, `hwdec=auto-safe`) on desktop for zero-overhead decoding of MP4, MKV, WebM, MOV, AVI, FLAC, Opus, MP3, and more, with seamless HTML5 + Web Audio fallback for iOS/web.
+- **Hardware-Accelerated Engine (`libmpv` + Web fallback)**: Uses `libmpv-2.dll` (`vo=gpu`, `gpu-api=d3d11,opengl`, `hwdec=auto-safe`) on Windows for low-overhead decoding of MP4, MKV, WebM, MOV, AVI, FLAC, Opus, MP3, and more, with HTML5 + Web Audio fallback for web playback.
 - **Transparent 0 dB Smart Audio Compressor**: Broadband dynamic loudness normalizer + brickwall limiter (`dynaudnorm` + `alimiter` in `libmpv` / `DynamicsCompressorNode` in Web Audio) that boosts quiet tracks to a clean ceiling without coloring EQ or stereo balance.
-- **Zero-Overhead Preact UI**: Minimal Vite 8 + Oxc/Rolldown frontend bundle (~70 KB JS uncompressed) with DOM-ref 60fps audio equalizer (`scaleY` compositor transforms), zero-rerender seek tooltip, and persisted local playback state & Recent Files history drawer.
-- **System Tray & Single Instance**: Desktop tray integration with optional background autostart, single-instance file routing, and OS file-association installers (`.exe`, `.msi`, `.deb`, `.AppImage`, unsigned `.ipa`).
+- **Zero-Overhead Preact UI**: Minimal Vite 8 + Oxc/Rolldown frontend bundle with DOM-ref 60fps audio equalizer (`scaleY` compositor transforms), zero-rerender seek tooltip, and persisted local playback state & Recent Files history drawer.
+- **System Tray & Single Instance**: Windows tray integration with optional background autostart, single-instance file routing, and Windows installers (`.exe` via NSIS and `.msi` via WiX).
 
 ## Keyboard Shortcuts
 
@@ -36,7 +36,7 @@ Ultra-fast, minimal cross-platform audio & video player built with **Tauri v2**,
 | `0` – `9` | Jump to 0% – 90% |
 | `Q` / `Ctrl+Q` | Quit / Reset |
 
-## Development & Build
+## Development & Build (Windows)
 
 Package manager: **pnpm**
 
@@ -47,11 +47,11 @@ pnpm install
 # Run frontend in browser (Vite dev server)
 pnpm dev
 
-# Run full desktop app (requires Rust + libmpv-dev)
+# Run Windows desktop app (requires Rust MSVC 1.92+, libmpv-2.dll & mpv.lib in src-tauri/vendor/mpv/windows-x64 or LIBMPV_DIR)
 pnpm tauri dev
 
-# Build production bundle & native installer
+# Build production Windows installers (.exe & .msi)
 pnpm tauri build
 ```
 
-On Windows CI (`.github/workflows/build.yml`), `.github/scripts/build-minimal-libmpv.sh` builds and caches a stripped `libmpv-2.dll` (minimal static FFmpeg + OpenGL `libplacebo`, no Lua/JS/Vulkan/shaderc/encoders/muxers).
+On Windows CI (`.github/workflows/build.yml`), the workflow downloads and caches the latest `mpv-dev-x86_64` archive from `shinchiro/mpv-winbuild-cmake`, extracts `libmpv-2.dll`, generates the MSVC `mpv.lib` import library with `dumpbin` + `lib`, and bundles `libmpv-2.dll` directly alongside the app.

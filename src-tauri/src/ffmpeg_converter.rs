@@ -9,10 +9,8 @@ use std::sync::{
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
-#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
-#[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub struct FfmpegState {
@@ -61,14 +59,7 @@ pub struct FfmpegBatchResult {
 }
 
 fn configure_cmd(cmd: &mut Command) {
-    #[cfg(target_os = "windows")]
-    {
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = cmd;
-    }
+    cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 fn probe_duration_secs(input_path: &str) -> Option<f64> {

@@ -1,7 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Velox Player",
+  "description": "Windows capabilities for Velox Player",
+  "platforms": ["windows"],
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -13,6 +14,7 @@
     "core:window:allow-set-always-on-top",
     "core:window:allow-set-background-color",
     "core:window:allow-start-dragging",
-    "dialog:default"
+    "dialog:default",
+    "autostart:default"
   ]
 }

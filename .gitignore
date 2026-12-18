@@ -21,10 +21,6 @@
 /src-tauri/vendor/mpv/windows-x64/
 /src-tauri/tauri.windows.ci.json
 
-# CI iOS packaging output
-/Payload/
-/VeloxPlayer-unsigned.ipa
-
 # Local Windows signing certificates
 *.pfx
 *.p12
@@ -34,3 +30,6 @@ Thumbs.db
 *.user
 *.suo
 *.pdb
+
+# AI Studio chat attachment screenshots
+/public/assets/aistudio/
