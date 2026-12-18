@@ -29,6 +29,13 @@ pub struct MpvPlaybackState {
     pub eof_reached: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MpvErrorPayload {
+    pub message: String,
+    pub source: String,
+}
+
 #[derive(Default)]
 struct PollerSignal {
     active_media: bool,
@@ -112,7 +119,7 @@ impl NativeSurface {
                 let backing_hwnd =
                     unsafe { create_win32_backing(parent_hwnd, Arc::clone(&active_video))? };
                 Ok(Self {
-                    wid: backing_hwnd as i64,
+                    wid: backing_hwnd as usize as u32 as i64,
                     parent_hwnd: parent_hwnd as isize,
                     backing_hwnd: backing_hwnd as isize,
                 })
@@ -683,7 +690,8 @@ impl MpvState {
             init.set_option("vo", "gpu")?;
             init.set_option("hwdec", "auto-safe")?;
             init.set_option("keep-open", "yes")?;
-            init.set_option("osc", "no")?;
+            // `osc` is only registered when libmpv is built with Lua support (`#if HAVE_LUA`).
+            let _ = init.set_option("osc", "no");
             init.set_option("osd-level", "0")?;
             init.set_option("input-default-bindings", "no")?;
             init.set_option("input-vo-keyboard", "no")?;
@@ -741,7 +749,19 @@ impl MpvState {
 
                 let mut is_playing = false;
                 let mut state_to_emit: Option<MpvPlaybackState> = None;
+                let mut errors_to_emit: Vec<String> = Vec::new();
                 if let Ok(mpv) = poller_mpv.lock() {
+                    // Drain queued events non-blockingly so async loadfile/EndFile/reply errors are surfaced.
+                    for _ in 0..32 {
+                        match mpv.wait_event(0.0) {
+                            Some(Ok(_)) => {}
+                            Some(Err(e)) => {
+                                errors_to_emit.push(e.to_string());
+                            }
+                            None => break,
+                        }
+                    }
+
                     let current_time = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
                     let duration = mpv.get_property::<f64>("duration").unwrap_or(0.0);
                     let paused = mpv.get_property::<bool>("pause").unwrap_or(true);
@@ -768,6 +788,23 @@ impl MpvState {
                             is_playing,
                             eof_reached: eof_edge,
                         });
+                    }
+                }
+
+                let is_stopping = poller_wake
+                    .state
+                    .lock()
+                    .map(|s| s.stop)
+                    .unwrap_or(true);
+                if !is_stopping {
+                    for message in errors_to_emit {
+                        let _ = poller_app.emit(
+                            "mpv://error",
+                            MpvErrorPayload {
+                                message,
+                                source: "mpv".to_string(),
+                            },
+                        );
                     }
                 }
 
@@ -846,10 +883,13 @@ impl MpvState {
                 detached_surface.destroy_after_mpv_exit(&win_clone);
             });
 
-            if let Ok(mut pending) = self.pending_shutdown.lock() {
-                if let Some(prev) = pending.replace(shutdown_thread) {
-                    let _ = prev.join();
-                }
+            let prev = self
+                .pending_shutdown
+                .lock()
+                .ok()
+                .and_then(|mut pending| pending.replace(shutdown_thread));
+            if let Some(h) = prev {
+                let _ = h.join();
             }
         }
     }
@@ -866,7 +906,17 @@ impl MpvState {
                 let size = window
                     .inner_size()
                     .unwrap_or(tauri::PhysicalSize::new(1280, 720));
-                let _ = window.set_background_color(Some(VELOX_TRANSPARENT_BG));
+                if let Err(e) = window.set_background_color(Some(VELOX_TRANSPARENT_BG)) {
+                    let _ = window.emit(
+                        "mpv://error",
+                        MpvErrorPayload {
+                            message: format!(
+                                "No se pudo habilitar transparencia de ventana para el video: {e}"
+                            ),
+                            source: "window".to_string(),
+                        },
+                    );
+                }
                 ctrl.surface.set_visible(true, size.width, size.height);
             } else {
                 ctrl.surface.set_visible(false, 0, 0);
@@ -914,7 +964,17 @@ pub fn mpv_load(
     ctrl.active_video.store(video_mode, Ordering::Release);
 
     if video_mode {
-        let _ = window.set_background_color(Some(VELOX_TRANSPARENT_BG));
+        if let Err(e) = window.set_background_color(Some(VELOX_TRANSPARENT_BG)) {
+            let _ = app.emit(
+                "mpv://error",
+                MpvErrorPayload {
+                    message: format!(
+                        "No se pudo habilitar transparencia de ventana para el video: {e}"
+                    ),
+                    source: "window".to_string(),
+                },
+            );
+        }
         let size = window
             .inner_size()
             .unwrap_or(tauri::PhysicalSize::new(1280, 720));
@@ -926,9 +986,16 @@ pub fn mpv_load(
     force_redraw_window(&window);
 
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
-    mpv.command("loadfile", &[&path, "replace"])
-        .map_err(|e| e.to_string())?;
-    mpv.set_property("pause", false).map_err(|e| e.to_string())?;
+    let load_res = mpv
+        .command("loadfile", &[&path, "replace"])
+        .and_then(|_| mpv.set_property("pause", false));
+    if let Err(e) = load_res {
+        ctrl.active_video.store(false, Ordering::Release);
+        ctrl.surface.set_visible(false, 0, 0);
+        let _ = window.set_background_color(Some(VELOX_IDLE_BG));
+        force_redraw_window(&window);
+        return Err(format!("Error al cargar en libmpv: {e}"));
+    }
 
     ctrl.wake.update(|s| {
         s.active_media = true;

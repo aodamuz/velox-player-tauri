@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createIdlePlaybackSnapshot,
+  formatErrorDetail,
+  formatMediaPlaybackError,
   getNextPlaylistIndexOnEnd,
+  isAbortError,
+  isFatalMpvInitError,
   resolveHistoryEntryPath,
   shouldAllowMpvFallbackOnError,
   shouldAttachHtmlAudioGraph,
@@ -57,6 +61,42 @@ test('shouldAllowMpvFallbackOnError never enables libmpv fallback for audio', ()
   assert.equal(shouldAllowMpvFallbackOnError(true, { id: 'path::/v/clip.mp4', isAudio: false, path: '/v/clip.mp4' }, seen), false);
   assert.equal(shouldAllowMpvFallbackOnError(false, { id: 'path::/v/clip.mp4', isAudio: false, path: '/v/clip.mp4' }, empty), false);
   assert.equal(shouldAllowMpvFallbackOnError(true, { id: 'blob::v', isAudio: false }, empty), false);
+  assert.equal(shouldAllowMpvFallbackOnError(true, { id: 'path::/v/clip.mp4', isAudio: false, path: '/v/clip.mp4' }, empty, seen), false);
+  assert.equal(shouldUseMpvForMedia(true, { id: 'path::/v/clip.mp4', isAudio: false, path: '/v/clip.mp4' }, seen), false);
+});
+
+test('isFatalMpvInitError detects initialization and unsupported handle errors', () => {
+  assert.equal(isFatalMpvInitError('Failed to initialize libmpv: OptionNotFound'), true);
+  assert.equal(isFatalMpvInitError(new Error('Unsupported native window handle for libmpv embedding')), true);
+  assert.equal(isFatalMpvInitError('loading failed'), false);
+  assert.equal(isFatalMpvInitError(null), false);
+});
+
+test('formatMediaPlaybackError returns clear localized messages by MediaError code', () => {
+  assert.equal(formatMediaPlaybackError(4, true), 'Formato de audio no compatible con el motor web');
+  assert.equal(formatMediaPlaybackError(4, false), 'Formato o códec de video no compatible');
+  assert.equal(formatMediaPlaybackError(3, false), 'Error al decodificar el video');
+  assert.equal(formatMediaPlaybackError(2, false), 'Error de red al cargar el video');
+  assert.equal(formatMediaPlaybackError(undefined, false), 'Error de reproducción');
+});
+
+test('formatErrorDetail extracts readable details without [object Object]', () => {
+  assert.equal(formatErrorDetail(new Error('OpenGL init failed')), 'OpenGL init failed');
+  assert.equal(formatErrorDetail('  MPV_ERROR_LOADING_FAILED  '), 'MPV_ERROR_LOADING_FAILED');
+  assert.equal(formatErrorDetail({ message: 'Permission denied' }), 'Permission denied');
+  assert.equal(formatErrorDetail({ code: 4 }), '{"code":4}');
+  assert.equal(formatErrorDetail(null), 'Error desconocido');
+  assert.equal(formatErrorDetail({}), 'Error desconocido');
+});
+
+test('isAbortError detects DOMException/Error AbortError only', () => {
+  const abortErr = new Error('The play() request was interrupted');
+  abortErr.name = 'AbortError';
+  assert.equal(isAbortError(abortErr), true);
+  assert.equal(isAbortError({ name: 'AbortError' }), true);
+  assert.equal(isAbortError(new Error('NotSupportedError')), false);
+  assert.equal(isAbortError('AbortError'), false);
+  assert.equal(isAbortError(null), false);
 });
 
 test('shouldShutdownMpv only triggers when an active libmpv session is left for HTML/idle', () => {
@@ -94,6 +134,8 @@ test('playlist naturalCompare orders numbered episodes naturally', () => {
   files.sort(naturalCompare);
   assert.deepEqual(files, ['Ep 1.mkv', 'Ep 2.mkv', 'Ep 10.mkv']);
   assert.equal(isSupportedMediaPath('C:\\Movies\\sample.mkv'), true);
+  assert.equal(isSupportedMediaPath('C:\\Movies\\stream.ts'), true);
+  assert.equal(isSupportedMediaPath('C:\\Movies\\legacy.flv'), true);
   assert.equal(isSupportedMediaPath('C:\\Movies\\readme.txt'), false);
 });
 

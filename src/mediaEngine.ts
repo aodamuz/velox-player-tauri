@@ -8,25 +8,36 @@ export interface MpvStatePayload {
   eofReached: boolean;
 }
 
+export interface MpvErrorPayload {
+  message: string;
+  source?: string;
+}
+
 export const MEDIA_EXTENSIONS = [
   'mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'ogv', '3gp', 'mpeg', 'mpg', 'ts', 'flv',
   'mp3', 'flac', 'wav', 'aac', 'm4a', 'ogg', 'opus', 'wma', 'alac', 'weba',
 ];
 
-export async function detectMpvBackend(): Promise<boolean> {
+export async function detectMpvBackend(
+  onError?: (error: unknown) => void,
+): Promise<boolean> {
   if (!isTauri()) return false;
   try {
     return await invoke<boolean>('mpv_is_available');
-  } catch {
+  } catch (err) {
+    onError?.(err);
     return false;
   }
 }
 
-export async function takePendingFiles(): Promise<string[]> {
+export async function takePendingFiles(
+  onError?: (error: unknown) => void,
+): Promise<string[]> {
   if (!isTauri()) return [];
   try {
     return await invoke<string[]>('take_pending_files');
-  } catch {
+  } catch (err) {
+    onError?.(err);
     return [];
   }
 }
@@ -89,14 +100,18 @@ export function resolveWebMediaUrl(path: string): string {
   return isTauri() ? convertFileSrc(path) : path;
 }
 
-export async function setNativeFullscreen(fullscreen: boolean): Promise<boolean> {
+export async function setNativeFullscreen(
+  fullscreen: boolean,
+  onError?: (error: unknown) => void,
+): Promise<boolean> {
   if (!isTauri()) return false;
   try {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
     const win = getCurrentWindow();
     await win.setFullscreen(fullscreen);
     return true;
-  } catch {
+  } catch (err) {
+    onError?.(err);
     return false;
   }
 }
@@ -105,6 +120,16 @@ export async function listenMpvState(cb: (state: MpvStatePayload) => void): Prom
   if (!isTauri()) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
   return listen<MpvStatePayload>('mpv://state', (e) => cb(e.payload));
+}
+
+export async function listenMpvError(cb: (payload: MpvErrorPayload) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<MpvErrorPayload>('mpv://error', (e) => {
+    if (e.payload && typeof e.payload.message === 'string') {
+      cb(e.payload);
+    }
+  });
 }
 
 export const mpvApi = {

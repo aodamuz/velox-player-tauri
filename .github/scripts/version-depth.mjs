@@ -44,47 +44,140 @@ export function bumpSemver(version, level) {
   }
 }
 
+const LEVEL_RANK = {
+  none: 0,
+  patch: 1,
+  minor: 2,
+  major: 3,
+};
+
 const CODE_PATH_RE = /^(src\/|src-tauri\/src\/|src-tauri\/capabilities\/|\.github\/scripts\/)/;
-const MANIFEST_PATH_RE = /^(package\.json|src-tauri\/Cargo\.toml|src-tauri\/tauri\.conf\.json)$/;
+const DEPENDENCY_MANIFEST_RE = /^(package\.json|src-tauri\/Cargo\.toml|src-tauri\/tauri\.conf\.json)$/;
+const DOCS_OR_META_RE =
+  /^(README\.md|LICENSE|\.gitignore|src-tauri\/\.gitignore|\.github\/workflows\/|docs\/|metadata\.json|skills-lock\.json|\.agents\/)/i;
+
 const VERSION_ONLY_FILES = new Set([
   'package.json',
   'src-tauri/Cargo.toml',
   'src-tauri/tauri.conf.json',
 ]);
 
+// Conventional Commits header regex: <type>[optional scope][!]: <description>
+const CONVENTIONAL_HEADER_RE = /^([a-z]+)(?:\(([^)]+)\))?(!)?:\s+/i;
+
+const BREAKING_SIGNAL_RE =
+  /\bBREAKING[- ]CHANGE\b|\[major\]/i;
+const MINOR_TAG_RE = /\[minor\]/i;
+const PATCH_TAG_RE = /\[patch\]/i;
+const SKIP_TAG_RE = /\[(skip version|no release|skip release)\]/i;
+
+const NATURAL_FEATURE_RE =
+  /\b(feature|implement(?:s|ed|ing)?|introduce(?:s|d|ing)?|new\s+(?:mode|page|view|panel|player|screen|feature|system|engine|module|component|tool|option|setting|support)|agreg(?:a|ar|o|ó|ado|ada)|añad(?:e|ir|o|ió|ido|ida)|incorpor(?:a|ar|o|ó)|nueva\s+(?:funci[oó]n|caracter[ií]stica|vista|pantalla|secci[oó]n|opci[oó]n)|soporte\s+para)\b/i;
+
+const NATURAL_PATCH_RE =
+  /\b(fix(?:es|ed|ing)?|bug|bugfix|hotfix|patch|repair|resolve(?:s|d)?|prevent(?:s|ed)?|correct(?:s|ed)?|error|crash|revert|perf|performance|refactor|optimi[sz]e(?:s|d)?|adjust|tune|tweak|clean(?:up)?|style|css|ui\s+tweak|arregl(?:a|ar|o|ó)|correg(?:ir|ido)|correcci[oó]n|solucion(?:a|ar|o|ó)|fallo|ajust(?:a|ar|e|ó)|optimiz(?:a|ar|o|ó)|mejor(?:a|ar|o|ó)|limpi(?:a|ar|eza))\b/i;
+
+function maxLevel(a, b) {
+  return LEVEL_RANK[b] > LEVEL_RANK[a] ? b : a;
+}
+
+function classifySingleCommit(message) {
+  const trimmed = String(message || '').trim();
+  if (!trimmed) {
+    return { level: null, reason: '' };
+  }
+
+  if (/^chore\(release\):/i.test(trimmed) || SKIP_TAG_RE.test(trimmed)) {
+    return { level: 'none', reason: 'Release or skip-version commit' };
+  }
+
+  if (BREAKING_SIGNAL_RE.test(trimmed)) {
+    return { level: 'major', reason: 'Explicit BREAKING CHANGE or [major] marker' };
+  }
+
+  const convMatch = trimmed.match(CONVENTIONAL_HEADER_RE);
+  if (convMatch) {
+    const type = convMatch[1].toLowerCase();
+    const isBreaking = Boolean(convMatch[3]);
+    if (isBreaking) {
+      return { level: 'major', reason: `Breaking change marker (${type}!:)` };
+    }
+    if (type === 'feat') {
+      return { level: 'minor', reason: 'Conventional commit feat:' };
+    }
+    if (
+      type === 'fix' ||
+      type === 'perf' ||
+      type === 'refactor' ||
+      type === 'revert' ||
+      type === 'style' ||
+      type === 'build' ||
+      type === 'deps'
+    ) {
+      return { level: 'patch', reason: `Conventional commit ${type}:` };
+    }
+    if (type === 'docs' || type === 'test' || type === 'chore' || type === 'ci') {
+      if (MINOR_TAG_RE.test(trimmed)) {
+        return { level: 'minor', reason: 'Explicit [minor] marker' };
+      }
+      if (PATCH_TAG_RE.test(trimmed)) {
+        return { level: 'patch', reason: 'Explicit [patch] marker' };
+      }
+      return { level: 'none', reason: `Non-functional conventional commit (${type}:)` };
+    }
+  }
+
+  if (MINOR_TAG_RE.test(trimmed)) {
+    return { level: 'minor', reason: 'Explicit [minor] marker' };
+  }
+  if (PATCH_TAG_RE.test(trimmed)) {
+    return { level: 'patch', reason: 'Explicit [patch] marker' };
+  }
+
+  // Unprefixed natural-language messages (English & Spanish)
+  if (NATURAL_FEATURE_RE.test(trimmed) && !/\b(fix|bug|error|crash|arregl|correg)\b/i.test(trimmed)) {
+    return { level: 'minor', reason: 'Feature description detected in commit message' };
+  }
+  if (NATURAL_PATCH_RE.test(trimmed)) {
+    return { level: 'patch', reason: 'Fix/maintenance description detected in commit message' };
+  }
+
+  return { level: null, reason: '' };
+}
+
 /**
- * Classifies change depth into 'none' | 'patch' | 'minor' | 'major'
- * using commit messages, changed file count/statuses, and diff line magnitude.
+ * Classifies change depth according to SemVer 2.0.0 + Conventional Commits,
+ * returning both the bump level and a human-readable reason.
+ *
+ * - 'major': ONLY on explicit breaking change signals (BREAKING CHANGE, !:, [major]).
+ *            Never auto-bumped from line/file counts.
+ * - 'minor': Explicit feat:/[minor], feature description, or substantial multi-file
+ *            new functionality when commit messages are ambiguous.
+ * - 'patch': Bugfixes, small edits, refactors, perf, style, or dependency updates.
+ * - 'none':  Release-only, docs-only, CI/workflow-only, or test-only changes.
  */
-export function classifyChangeDepth({ commitMessages = [], files = [] }) {
+export function classifyChangeDepthDetails({ commitMessages = [], files = [] }) {
   const nonEmptyCommits = commitMessages
     .map((m) => String(m || '').trim())
     .filter(Boolean);
 
-  if (
-    files.length === 0 ||
-    (nonEmptyCommits.length > 0 &&
-      nonEmptyCommits.every((m) => /^chore\(release\):/i.test(m)) &&
-      files.every((f) => VERSION_ONLY_FILES.has(f.path)))
-  ) {
-    return 'none';
+  if (files.length === 0) {
+    return { level: 'none', reason: 'No changed files detected' };
   }
 
-  const joinedCommits = nonEmptyCommits.join('\n');
-
-  // Explicit major / breaking change signals
   if (
-    /\bBREAKING CHANGE\b/i.test(joinedCommits) ||
-    /^[a-z]+(\([^)]+\))?!:/m.test(joinedCommits) ||
-    /\[major\]/i.test(joinedCommits)
+    nonEmptyCommits.length > 0 &&
+    nonEmptyCommits.every((m) => /^chore\(release\):/i.test(m)) &&
+    files.every((f) => VERSION_ONLY_FILES.has(String(f.path || '').replace(/\\/g, '/')))
   ) {
-    return 'major';
+    return { level: 'none', reason: 'Release version-bump commit only' };
   }
 
   let codeFilesCount = 0;
   let newCodeFilesCount = 0;
   let codeLinesChanged = 0;
-  let manifestOrWorkflowChanged = false;
+  let dependencyManifestChanged = false;
+  let onlyDocsOrMeta = true;
 
   for (const f of files) {
     const p = String(f.path || '').replace(/\\/g, '/');
@@ -92,36 +185,96 @@ export function classifyChangeDepth({ commitMessages = [], files = [] }) {
     const deletions = Number.isFinite(f.deletions) ? f.deletions : 0;
     const delta = additions + deletions;
 
+    if (!DOCS_OR_META_RE.test(p)) {
+      onlyDocsOrMeta = false;
+    }
+
     if (CODE_PATH_RE.test(p)) {
       codeFilesCount++;
       codeLinesChanged += delta;
       if (String(f.status || '').toUpperCase().startsWith('A')) {
         newCodeFilesCount++;
       }
-    } else if (MANIFEST_PATH_RE.test(p) || p.startsWith('.github/workflows/')) {
-      manifestOrWorkflowChanged = true;
-      codeLinesChanged += delta;
+    } else if (DEPENDENCY_MANIFEST_RE.test(p)) {
+      dependencyManifestChanged = true;
     }
   }
 
-  // Deep architectural overhaul across many files & lines -> major
-  if (codeFilesCount >= 12 && codeLinesChanged >= 700) {
-    return 'major';
+  // Evaluate each commit individually and take the highest explicit signal.
+  let highestExplicit = 'none';
+  let highestReason = '';
+  let hasExplicitSignal = false;
+  let hasAmbiguousCommit = false;
+
+  for (const msg of nonEmptyCommits) {
+    const result = classifySingleCommit(msg);
+    if (result.level === null) {
+      hasAmbiguousCommit = true;
+      continue;
+    }
+    hasExplicitSignal = true;
+    if (LEVEL_RANK[result.level] > LEVEL_RANK[highestExplicit]) {
+      highestExplicit = result.level;
+      highestReason = result.reason;
+    }
   }
 
-  // Explicit feature / minor cue or substantial multi-file / new-module / dependency depth -> minor
-  if (
-    /^feat(\([^)]+\))?:/m.test(joinedCommits) ||
-    /\[minor\]/i.test(joinedCommits) ||
-    newCodeFilesCount >= 1 ||
-    codeFilesCount >= 4 ||
-    codeLinesChanged >= 120 ||
-    manifestOrWorkflowChanged
-  ) {
-    return 'minor';
+  // Explicit major / minor always wins immediately.
+  if (highestExplicit === 'major' || highestExplicit === 'minor') {
+    return { level: highestExplicit, reason: highestReason };
   }
 
-  return 'patch';
+  // If changes are strictly docs / CI / workflow / gitignore / metadata, never bump.
+  if (onlyDocsOrMeta) {
+    return { level: 'none', reason: 'Docs, workflow, or metadata changes only' };
+  }
+
+  // If explicit patch signal was found and no ambiguous commit needs structural fallback, return patch.
+  if (highestExplicit === 'patch' && !hasAmbiguousCommit) {
+    return { level: 'patch', reason: highestReason };
+  }
+
+  // Fallback to diff depth ONLY for ambiguous/unprefixed commits or mixed commits without feat/breaking.
+  if (hasAmbiguousCommit || !hasExplicitSignal) {
+    if (
+      (newCodeFilesCount >= 2 && codeLinesChanged >= 250) ||
+      (codeFilesCount >= 6 && codeLinesChanged >= 400)
+    ) {
+      return {
+        level: 'minor',
+        reason: `Substantial multi-file code change (${codeFilesCount} files, ${newCodeFilesCount} new, ${codeLinesChanged} lines)`,
+      };
+    }
+
+    if (codeFilesCount > 0 || dependencyManifestChanged) {
+      return {
+        level: maxLevel(highestExplicit, 'patch'),
+        reason:
+          highestExplicit === 'patch'
+            ? highestReason
+            : `Targeted code or manifest change (${codeFilesCount} code files, ${codeLinesChanged} lines)`,
+      };
+    }
+  }
+
+  if (highestExplicit === 'patch') {
+    return { level: 'patch', reason: highestReason };
+  }
+
+  // Explicit non-functional commits (chore:/ci:/docs:/test:) even if touching non-doc files
+  // only bump patch if actual application code was modified.
+  if (hasExplicitSignal && !hasAmbiguousCommit) {
+    return {
+      level: 'none',
+      reason: highestReason || 'Non-functional commits only',
+    };
+  }
+
+  return { level: 'none', reason: 'No app-impacting changes detected' };
+}
+
+export function classifyChangeDepth(input) {
+  return classifyChangeDepthDetails(input).level;
 }
 
 export function readCurrentVersions(rootDir) {

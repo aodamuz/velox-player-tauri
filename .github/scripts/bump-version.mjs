@@ -1,9 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
 import {
   bumpSemver,
-  classifyChangeDepth,
+  classifyChangeDepthDetails,
   compareSemver,
   formatSemver,
   parseSemver,
@@ -26,7 +25,14 @@ function tryGit(args, cwd) {
 function setOutput(name, value) {
   const outFile = process.env.GITHUB_OUTPUT;
   if (outFile) {
-    fs.appendFileSync(outFile, `${name}=${value}\n`, 'utf8');
+    fs.appendFileSync(outFile, `${name}=${String(value).replace(/\r?\n/g, ' ')}\n`, 'utf8');
+  }
+}
+
+function appendSummary(markdown) {
+  const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+  if (summaryFile) {
+    fs.appendFileSync(summaryFile, `${markdown}\n`, 'utf8');
   }
 }
 
@@ -58,8 +64,23 @@ function parseNameStatus(raw) {
 }
 
 function main() {
-  const dryRun = process.argv.includes('--dry-run');
+  const args = process.argv.slice(2);
   const rootDir = process.cwd();
+
+  const setVersionIdx = args.indexOf('--set-version');
+  if (setVersionIdx !== -1) {
+    const targetVersion = args[setVersionIdx + 1];
+    if (!targetVersion) {
+      throw new Error('Missing version argument for --set-version');
+    }
+    const clean = formatSemver(parseSemver(targetVersion));
+    syncVersionFiles(rootDir, clean);
+    console.log(`Synced version files to ${clean} (local workspace only, no commit).`);
+    return;
+  }
+
+  const dryRun = args.includes('--dry-run');
+  const noWrite = dryRun || args.includes('--no-write');
 
   const versions = readCurrentVersions(rootDir);
   let highest = versions.packageJson;
@@ -95,17 +116,34 @@ function main() {
   if (headTags.length > 0) {
     const existingTag = headTags[0];
     const existingVer = formatSemver(parseSemver(existingTag));
-    console.log(`HEAD already tagged with ${existingTag}; skipping bump.`);
+    const reason = `HEAD already tagged with ${existingTag}`;
+    console.log(`${reason}; skipping bump.`);
     setOutput('bumped', 'false');
     setOutput('bump_level', 'none');
     setOutput('version', existingVer);
     setOutput('tag_name', existingTag);
+    setOutput('reason', reason);
     return;
   }
 
-  const range = latestTag ? `${latestTag}..HEAD` : 'HEAD~1..HEAD';
-  const hasParent = Boolean(tryGit(['rev-parse', '--verify', 'HEAD~1'], rootDir));
-  const effectiveRange = latestTag || hasParent ? range : '';
+  // First release when no SemVer tags exist yet: publish the manifest version (e.g. v1.0.0) cleanly.
+  if (!latestTag) {
+    const initialTag = `v${highest}`;
+    const reason = `Initial release (no existing SemVer tags found); starting at ${initialTag}`;
+    console.log(reason);
+    setOutput('bumped', 'true');
+    setOutput('bump_level', 'initial');
+    setOutput('version', highest);
+    setOutput('tag_name', initialTag);
+    setOutput('reason', reason);
+    appendSummary(
+      `### Version Check\n- **Decision**: \`initial\` (\`${initialTag}\`)\n- **Reason**: ${reason}`,
+    );
+    return;
+  }
+
+  const range = `${latestTag}..HEAD`;
+  const effectiveRange = range;
 
   let commitMessages = [];
   let numstatRaw = '';
@@ -136,13 +174,17 @@ function main() {
     deletions: numMap.get(p)?.deletions ?? 0,
   }));
 
-  const level = classifyChangeDepth({ commitMessages, files });
+  const { level, reason } = classifyChangeDepthDetails({ commitMessages, files });
   if (level === 'none') {
-    console.log(`No bump needed (current version ${highest}).`);
+    console.log(`No bump needed (current version ${highest}). Reason: ${reason}`);
     setOutput('bumped', 'false');
     setOutput('bump_level', 'none');
     setOutput('version', highest);
     setOutput('tag_name', `v${highest}`);
+    setOutput('reason', reason);
+    appendSummary(
+      `### Version Check\n- **Decision**: \`none\` (stays \`v${highest}\`)\n- **Reason**: ${reason}\n- **Files analyzed**: ${files.length} (since \`${latestTag || 'HEAD~1'}\`)`,
+    );
     return;
   }
 
@@ -153,10 +195,10 @@ function main() {
   }
 
   console.log(
-    `Depth=${level} (${files.length} files analyzed against ${latestTag || 'HEAD~1'}) -> ${highest} => ${nextVersion}`,
+    `Depth=${level} (${files.length} files analyzed against ${latestTag || 'HEAD~1'}) -> ${highest} => ${nextVersion} (${reason})`,
   );
 
-  if (!dryRun) {
+  if (!noWrite) {
     syncVersionFiles(rootDir, nextVersion);
   }
 
@@ -164,6 +206,10 @@ function main() {
   setOutput('bump_level', level);
   setOutput('version', nextVersion);
   setOutput('tag_name', `v${nextVersion}`);
+  setOutput('reason', reason);
+  appendSummary(
+    `### Version Check\n- **Decision**: \`${level}\` (\`v${highest}\` -> \`v${nextVersion}\`)\n- **Reason**: ${reason}\n- **Files analyzed**: ${files.length} (since \`${latestTag || 'HEAD~1'}\`)`,
+  );
 }
 
 main();

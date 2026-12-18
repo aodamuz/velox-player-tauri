@@ -159,7 +159,9 @@ pub fn run() {
             {
                 tray::setup_tray(app.handle())?;
                 if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.set_background_color(Some(mpv_player::VELOX_IDLE_BG));
+                    if let Err(e) = win.set_background_color(Some(mpv_player::VELOX_IDLE_BG)) {
+                        eprintln!("[velox] Failed to set idle background color on startup: {e}");
+                    }
                     if started_in_tray {
                         let _ = win.hide();
                     }
@@ -180,8 +182,10 @@ pub fn run() {
                             }
                             if let Some(mpv) = window.app_handle().try_state::<mpv_player::MpvState>() {
                                 mpv.stop_and_clear(&webview_win);
-                            } else {
-                                let _ = webview_win.set_background_color(Some(mpv_player::VELOX_IDLE_BG));
+                            } else if let Err(e) =
+                                webview_win.set_background_color(Some(mpv_player::VELOX_IDLE_BG))
+                            {
+                                eprintln!("[velox] Failed to restore idle background color on close: {e}");
                             }
                         }
                         let _ = window.app_handle().emit("velox://reset-player", ());

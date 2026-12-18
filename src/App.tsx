@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { isTauri } from '@tauri-apps/api/core';
 import { VeloxAudioGraph } from './audioCompressor';
 import { EmptyStage } from './components/EmptyStage';
+import { ErrorBanner, type ActiveErrorState } from './components/ErrorBanner';
 import { HistoryIcon } from './components/Icons';
 import { LazyAudioVisualizer } from './components/LazyAudioVisualizer';
 import {
@@ -34,6 +35,7 @@ import type {
 } from './ffmpegRunner';
 import {
   detectMpvBackend,
+  listenMpvError,
   listenMpvState,
   listenNativeDrop,
   listenOpenFiles,
@@ -46,7 +48,11 @@ import {
 } from './mediaEngine';
 import {
   createIdlePlaybackSnapshot,
+  formatErrorDetail,
+  formatMediaPlaybackError,
   getNextPlaylistIndexOnEnd,
+  isAbortError,
+  isFatalMpvInitError,
   resolveHistoryEntryPath,
   shouldAllowMpvFallbackOnError,
   shouldAttachHtmlAudioGraph,
@@ -151,14 +157,36 @@ export function App() {
   const [osdText, setOsdText] = useState<string | null>(null);
   const [osdVisible, setOsdVisible] = useState<boolean>(false);
   const osdTimerRef = useRef<number | null>(null);
+  const [activeError, setActiveError] = useState<ActiveErrorState | null>(null);
+
+  const reportError = useCallback((title: string, err: unknown) => {
+    setActiveError({
+      title,
+      detail: formatErrorDetail(err),
+    });
+  }, []);
+
+  const clearError = useCallback(() => {
+    setActiveError(null);
+  }, []);
+
+  useEffect(() => {
+    audioGraphRef.current?.setErrorHandler((err) => {
+      reportError('No se pudo activar el procesador de audio', err);
+    });
+  }, [reportError]);
 
   const [mpvAvailable, setMpvAvailable] = useState<boolean>(false);
   const mpvAvailableRef = useRef<boolean>(false);
   mpvAvailableRef.current = mpvAvailable;
   const mpvSessionActiveRef = useRef<boolean>(false);
   const mpvListenerUnlistenRef = useRef<(() => void) | null>(null);
+  const mpvErrorUnlistenRef = useRef<(() => void) | null>(null);
   const mpvListenerPromiseRef = useRef<Promise<void> | null>(null);
   const [mpvFallbackIds, setMpvFallbackIds] = useState<Set<string>>(() => new Set());
+  const [htmlFallbackIds, setHtmlFallbackIds] = useState<Set<string>>(() => new Set());
+  const htmlFallbackIdsRef = useRef<Set<string>>(htmlFallbackIds);
+  htmlFallbackIdsRef.current = htmlFallbackIds;
 
   const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('orbital');
   const [visualizerPalette, setVisualizerPalette] = useState<PaletteId>('cobalt');
@@ -172,8 +200,12 @@ export function App() {
   const hasVideo = currentItem !== null && !currentItem.isAudio;
   const isMpvMode = Boolean(
     currentItem &&
-      (shouldUseMpvForMedia(mpvAvailable, currentItem) ||
-        (mpvAvailable && !currentItem.isAudio && currentItem.path && mpvFallbackIds.has(currentItem.id))),
+      (shouldUseMpvForMedia(mpvAvailable, currentItem, htmlFallbackIds) ||
+        (mpvAvailable &&
+          !currentItem.isAudio &&
+          currentItem.path &&
+          mpvFallbackIds.has(currentItem.id) &&
+          !htmlFallbackIds.has(currentItem.id))),
   );
   const isMpvModeRef = useRef<boolean>(false);
   isMpvModeRef.current = isMpvMode;
@@ -307,33 +339,41 @@ export function App() {
   // Granular media sync effects (avoid waking Rust during idle/audio or resetting af filter)
   useEffect(() => {
     if (isMpvMode && mpvSessionActiveRef.current) {
-      void mpvApi.setVolume(volume, muted);
+      void mpvApi
+        .setVolume(volume, muted)
+        .catch((err) => reportError('Error al ajustar volumen en libmpv', err));
     } else if (videoRef.current) {
       videoRef.current.volume = volume;
       videoRef.current.muted = muted;
     }
-  }, [isMpvMode, volume, muted]);
+  }, [isMpvMode, volume, muted, reportError]);
 
   useEffect(() => {
     if (isMpvMode && mpvSessionActiveRef.current) {
-      void mpvApi.setSpeed(speed);
+      void mpvApi
+        .setSpeed(speed)
+        .catch((err) => reportError('Error al ajustar velocidad en libmpv', err));
     } else if (videoRef.current) {
       videoRef.current.playbackRate = speed;
     }
-  }, [isMpvMode, speed]);
+  }, [isMpvMode, speed, reportError]);
 
   useEffect(() => {
     if (isMpvMode && mpvSessionActiveRef.current) {
-      void mpvApi.setLoop(looping);
+      void mpvApi
+        .setLoop(looping)
+        .catch((err) => reportError('Error al configurar repetición en libmpv', err));
     } else if (videoRef.current) {
       videoRef.current.loop = looping;
     }
-  }, [isMpvMode, looping]);
+  }, [isMpvMode, looping, reportError]);
 
   useEffect(() => {
     if (isMpvMode) {
       if (mpvSessionActiveRef.current) {
-        void mpvApi.setCompressor(compressorEnabled);
+        void mpvApi
+          .setCompressor(compressorEnabled)
+          .catch((err) => reportError('Error en nivelador de audio (libmpv)', err));
       }
       return;
     }
@@ -346,42 +386,58 @@ export function App() {
       !audioGraphRef.current?.isAttached()
     ) {
       audioGraphRef.current?.unlock();
-      void audioGraphRef.current?.attach(el).then(() => {
-        audioGraphRef.current?.resume();
-      });
+      void audioGraphRef.current
+        ?.attach(el)
+        .then(() => {
+          audioGraphRef.current?.resume();
+        })
+        .catch((err) => reportError('No se pudo activar el procesador de audio', err));
     }
     audioGraphRef.current?.setEnabled(compressorEnabled);
-  }, [isMpvMode, compressorEnabled]);
+  }, [isMpvMode, compressorEnabled, reportError]);
 
   const ensureMpvStateListener = useCallback(async () => {
-    if (mpvListenerUnlistenRef.current) return;
+    if (mpvListenerUnlistenRef.current && mpvErrorUnlistenRef.current) return;
     if (mpvListenerPromiseRef.current) {
       return mpvListenerPromiseRef.current;
     }
-    mpvListenerPromiseRef.current = listenMpvState((s) => {
-      if (!isMpvModeRef.current) return;
-      playbackClockRef.current?.set(s.currentTime, s.duration);
-      setIsPlaying(s.isPlaying);
-      if (s.eofReached) {
-        setIsPlaying(false);
-        const nextIdx = getNextPlaylistIndexOnEnd(
-          playbackRefs.current.currentIndex,
-          playbackRefs.current.playlistLength,
-          playbackRefs.current.looping,
-        );
-        if (nextIdx !== null) {
-          playbackRefs.current.onAdvanceNext(nextIdx);
-        }
+    mpvListenerPromiseRef.current = (async () => {
+      const unlistenState =
+        mpvListenerUnlistenRef.current ??
+        (await listenMpvState((s) => {
+          if (!isMpvModeRef.current) return;
+          playbackClockRef.current?.set(s.currentTime, s.duration);
+          setIsPlaying(s.isPlaying);
+          if (s.eofReached) {
+            setIsPlaying(false);
+            const nextIdx = getNextPlaylistIndexOnEnd(
+              playbackRefs.current.currentIndex,
+              playbackRefs.current.playlistLength,
+              playbackRefs.current.looping,
+            );
+            if (nextIdx !== null) {
+              playbackRefs.current.onAdvanceNext(nextIdx);
+            }
+          }
+        }));
+      mpvListenerUnlistenRef.current = unlistenState;
+
+      if (!mpvErrorUnlistenRef.current) {
+        mpvErrorUnlistenRef.current = await listenMpvError((payload) => {
+          if (!isMpvModeRef.current) return;
+          if (payload.source === 'window') {
+            reportError('Error de transparencia de ventana', payload.message);
+            return;
+          }
+          setIsPlaying(false);
+          reportError('Error del motor libmpv', payload.message);
+        });
       }
-    })
-      .then((unlisten) => {
-        mpvListenerUnlistenRef.current = unlisten;
-      })
-      .finally(() => {
-        mpvListenerPromiseRef.current = null;
-      });
+    })().finally(() => {
+      mpvListenerPromiseRef.current = null;
+    });
     return mpvListenerPromiseRef.current;
-  }, []);
+  }, [reportError]);
 
   // Load new item into libmpv (desktop video only, strictly lazy) or HTML5 + JS (all audio & web video)
   useEffect(() => {
@@ -405,14 +461,41 @@ export function App() {
         mpvSessionActiveRef.current = true;
         await mpvApi.load(currentItem.path!, !currentItem.isAudio);
         if (cancelled) return;
-        void mpvApi.setVolume(latestStateRef.current.volume, latestStateRef.current.muted);
-        void mpvApi.setSpeed(speed);
-        void mpvApi.setLoop(looping);
-        void mpvApi.setCompressor(latestStateRef.current.compressorEnabled);
-      })().catch(() => {
+        void mpvApi
+          .setVolume(latestStateRef.current.volume, latestStateRef.current.muted)
+          .catch((err) => reportError('Error al ajustar volumen en libmpv', err));
+        void mpvApi
+          .setSpeed(speed)
+          .catch((err) => reportError('Error al ajustar velocidad en libmpv', err));
+        void mpvApi
+          .setLoop(looping)
+          .catch((err) => reportError('Error al configurar repetición en libmpv', err));
+        void mpvApi
+          .setCompressor(latestStateRef.current.compressorEnabled)
+          .catch((err) => reportError('Error en nivelador de audio (libmpv)', err));
+      })().catch((err) => {
         if (!cancelled) {
           mpvSessionActiveRef.current = false;
+          document.documentElement.classList.remove('velox-mpv-video');
+
+          if (isFatalMpvInitError(err)) {
+            mpvAvailableRef.current = false;
+            setMpvAvailable(false);
+          }
+
+          if (!mpvFallbackIds.has(currentItem.id) && !htmlFallbackIdsRef.current.has(currentItem.id)) {
+            reportError('libmpv falló — usando respaldo web', err);
+            setHtmlFallbackIds((prev) => {
+              const next = new Set(prev);
+              next.add(currentItem.id);
+              return next;
+            });
+            return;
+          }
+
+          setIsPlaying(false);
           showOsd('Error de reproducción');
+          reportError('Error de reproducción en libmpv', err);
         }
       });
       return () => {
@@ -424,7 +507,9 @@ export function App() {
     // When already in audio/idle mode, emit zero IPC calls to Rust.
     if (shouldShutdownMpv(mpvSessionActiveRef.current, false)) {
       mpvSessionActiveRef.current = false;
-      void mpvApi.stop();
+      void mpvApi
+        .stop()
+        .catch((err) => reportError('Error al detener libmpv', err));
       document.documentElement.classList.remove('velox-mpv-video');
     }
 
@@ -451,17 +536,31 @@ export function App() {
     el.load();
 
     if (useAudioGraph) {
-      void audioGraphRef.current?.attach(el).then(() => {
-        audioGraphRef.current?.resume();
-      });
+      void audioGraphRef.current
+        ?.attach(el)
+        .then(() => {
+          audioGraphRef.current?.resume();
+        })
+        .catch((err) => reportError('No se pudo activar el procesador de audio', err));
     } else if (alreadyAttached) {
       audioGraphRef.current?.resume();
     }
 
     const playPromise = el.play();
     if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
+      playPromise.catch((err: unknown) => {
         setIsPlaying(false);
+        const name = err instanceof Error ? err.name : '';
+        if (isAbortError(err) || name === 'NotAllowedError') return;
+        if (el.error) {
+          const title = formatMediaPlaybackError(el.error.code, currentItem.isAudio);
+          const detail =
+            el.error.message?.trim() ||
+            `${formatErrorDetail(err)} (MediaError code ${el.error.code})`;
+          reportError(title, detail);
+          return;
+        }
+        reportError('Error al iniciar reproducción', err);
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -496,6 +595,7 @@ export function App() {
       });
 
       const first = items[0];
+      clearError();
       playbackClockRef.current?.reset();
       setPlaylist(items);
       setCurrentIndex(0);
@@ -510,19 +610,23 @@ export function App() {
       showOsd(first.title);
       bumpControlsActivity();
     },
-    [bumpControlsActivity, showOsd],
+    [bumpControlsActivity, clearError, showOsd],
   );
 
   const openFilePicker = useCallback(async () => {
     if (isTauri()) {
-      const paths = await openNativeMediaDialog();
-      if (paths && paths.length > 0) {
-        loadPaths(paths);
+      try {
+        const paths = await openNativeMediaDialog();
+        if (paths && paths.length > 0) {
+          loadPaths(paths);
+        }
+      } catch (err) {
+        reportError('No se pudo abrir el selector de archivos', err);
       }
       return;
     }
     fileInputRef.current?.click();
-  }, [loadPaths]);
+  }, [loadPaths, reportError]);
 
   const resetPlayer = useCallback(() => {
     const idle = createIdlePlaybackSnapshot();
@@ -547,11 +651,15 @@ export function App() {
     audioGraphRef.current?.suspend();
     if (shouldShutdownMpv(mpvSessionActiveRef.current, false)) {
       mpvSessionActiveRef.current = false;
-      void mpvApi.stop();
+      void mpvApi
+        .stop()
+        .catch((err) => reportError('Error al detener libmpv', err));
     }
 
     playbackClockRef.current?.set(idle.currentTime, idle.duration);
+    clearError();
     setMpvFallbackIds(new Set());
+    setHtmlFallbackIds(new Set());
     setPlaylist([]);
     setCurrentIndex(idle.currentIndex);
     setIsPlaying(idle.isPlaying);
@@ -563,7 +671,7 @@ export function App() {
     setPendingDelete(null);
     setIsDragOver(false);
     setControlsVisible(true);
-  }, []);
+  }, [clearError, reportError]);
 
   const playbackRefs = useRef({
     looping,
@@ -597,34 +705,44 @@ export function App() {
     const unlisteners: Array<() => void> = [];
 
     void (async () => {
-      const unlistenReset = await listenResetPlayer(() => {
-        resetPlayer();
-      });
-      if (disposed) {
-        unlistenReset();
-        return;
+      try {
+        const unlistenReset = await listenResetPlayer(() => {
+          resetPlayer();
+        });
+        if (disposed) {
+          unlistenReset();
+          return;
+        }
+        unlisteners.push(unlistenReset);
+
+        const mpvOk = await detectMpvBackend((err) =>
+          reportError('Error al detectar libmpv', err),
+        );
+        if (disposed) return;
+        mpvAvailableRef.current = mpvOk;
+        setMpvAvailable(mpvOk);
+
+        const pending = await takePendingFiles((err) =>
+          reportError('Error al leer archivos iniciales', err),
+        );
+        if (!disposed && pending.length > 0) {
+          loadPaths(pending);
+        }
+
+        const unlistenOpen = await listenOpenFiles((paths) => {
+          loadPaths(paths);
+        });
+        unlisteners.push(unlistenOpen);
+
+        const unlistenDrop = await listenNativeDrop(setIsDragOver, (paths) => {
+          loadPaths(paths);
+        });
+        unlisteners.push(unlistenDrop);
+      } catch (err) {
+        if (!disposed) {
+          reportError('Error al iniciar integración de escritorio', err);
+        }
       }
-      unlisteners.push(unlistenReset);
-
-      const mpvOk = await detectMpvBackend();
-      if (disposed) return;
-      mpvAvailableRef.current = mpvOk;
-      setMpvAvailable(mpvOk);
-
-      const pending = await takePendingFiles();
-      if (!disposed && pending.length > 0) {
-        loadPaths(pending);
-      }
-
-      const unlistenOpen = await listenOpenFiles((paths) => {
-        loadPaths(paths);
-      });
-      unlisteners.push(unlistenOpen);
-
-      const unlistenDrop = await listenNativeDrop(setIsDragOver, (paths) => {
-        loadPaths(paths);
-      });
-      unlisteners.push(unlistenDrop);
     })();
 
     return () => {
@@ -636,8 +754,12 @@ export function App() {
         mpvListenerUnlistenRef.current();
         mpvListenerUnlistenRef.current = null;
       }
+      if (mpvErrorUnlistenRef.current) {
+        mpvErrorUnlistenRef.current();
+        mpvErrorUnlistenRef.current = null;
+      }
     };
-  }, [loadPaths, resetPlayer]);
+  }, [loadPaths, reportError, resetPlayer]);
 
   const loadFiles = useCallback(
     (incoming: FileList | File[], startWithId?: string) => {
@@ -673,6 +795,7 @@ export function App() {
         : 0;
       const first = items[targetIdx];
 
+      clearError();
       playbackClockRef.current?.reset();
       setPlaylist(items);
       setCurrentIndex(targetIdx);
@@ -687,13 +810,14 @@ export function App() {
       showOsd(first.title);
       bumpControlsActivity();
     },
-    [bumpControlsActivity, showOsd],
+    [bumpControlsActivity, clearError, showOsd],
   );
 
   const selectPlaylistIndex = useCallback(
     (idx: number) => {
       const item = playlist[idx];
       if (!item) return;
+      clearError();
       playbackClockRef.current?.reset();
       setCurrentIndex(idx);
       setHistory((prev) =>
@@ -707,7 +831,7 @@ export function App() {
       showOsd(item.title);
       bumpControlsActivity();
     },
-    [playlist, showOsd, bumpControlsActivity],
+    [playlist, clearError, showOsd, bumpControlsActivity],
   );
 
   const openHistoryEntry = useCallback(
@@ -721,6 +845,7 @@ export function App() {
 
       const cached = sessionFilesRef.current.get(entry.id);
       if (cached) {
+        clearError();
         playbackClockRef.current?.reset();
         setPlaylist([cached]);
         setCurrentIndex(0);
@@ -750,7 +875,15 @@ export function App() {
       showOsd('Archivo no disponible en esta sesión');
       void openFilePicker();
     },
-    [playlist, selectPlaylistIndex, showOsd, bumpControlsActivity, openFilePicker, loadPaths],
+    [
+      playlist,
+      selectPlaylistIndex,
+      clearError,
+      showOsd,
+      bumpControlsActivity,
+      openFilePicker,
+      loadPaths,
+    ],
   );
 
   const toggleSelectHistoryItem = useCallback((id: string) => {
@@ -929,11 +1062,12 @@ export function App() {
             }
           });
         })
-        .catch(() => {
+        .catch((err) => {
           showOsd('No se pudo cargar el motor de conversión');
+          reportError('No se pudo cargar el motor de conversión', err);
         });
     },
-    [conversionState, currentItem, showOsd],
+    [conversionState, currentItem, reportError, showOsd],
   );
 
   const actionStateRef = useRef({
@@ -960,7 +1094,9 @@ export function App() {
   const toggleFullscreen = useCallback(async () => {
     if (isDesktopTauri) {
       const next = !actionStateRef.current.fullscreen;
-      const ok = await setNativeFullscreen(next);
+      const ok = await setNativeFullscreen(next, (err) =>
+        reportError('No se pudo cambiar pantalla completa', err),
+      );
       if (ok) {
         setFullscreen(next);
       }
@@ -975,7 +1111,7 @@ export function App() {
     } catch {
       // Ignore fullscreen denial in restricted iframes
     }
-  }, [isDesktopTauri]);
+  }, [isDesktopTauri, reportError]);
 
   const handleAction = useCallback(
     (action: PlayerAction) => {
@@ -998,17 +1134,40 @@ export function App() {
           }
           if (snap.isMpvMode) {
             const next = !snap.isPlaying;
-            void mpvApi.playPause(next);
+            void mpvApi.playPause(next).catch((err) => {
+              setIsPlaying(false);
+              reportError('Error al reproducir o pausar en libmpv', err);
+            });
             setIsPlaying(next);
             showOsd(next ? 'Reproduciendo' : 'Pausa');
             break;
           }
           if (!el) return;
           if (el.paused) {
-            void el.play().then(() => {
-              setIsPlaying(true);
-              showOsd('Reproduciendo');
-            });
+            void el
+              .play()
+              .then(() => {
+                setIsPlaying(true);
+                showOsd('Reproduciendo');
+              })
+              .catch((err) => {
+                setIsPlaying(false);
+                if (isAbortError(err)) return;
+                if (el.error) {
+                  const title = formatMediaPlaybackError(
+                    el.error.code,
+                    Boolean(currentItemRef.current?.isAudio),
+                  );
+                  const detail =
+                    el.error.message?.trim() ||
+                    `${formatErrorDetail(err)} (MediaError code ${el.error.code})`;
+                  showOsd(title);
+                  reportError(title, detail);
+                  return;
+                }
+                showOsd('Error de reproducción');
+                reportError('Error de reproducción', err);
+              });
           } else {
             el.pause();
             setIsPlaying(false);
@@ -1023,7 +1182,9 @@ export function App() {
           const nowDuration = clock.getDuration();
           if (snap.isMpvMode) {
             const target = Math.max(0, Math.min(nowDuration || Infinity, nowTime + action.delta));
-            void mpvApi.seek(action.delta, true);
+            void mpvApi
+              .seek(action.delta, true)
+              .catch((err) => reportError('Error al buscar posición en libmpv', err));
             clock.setCurrentTime(target);
             const sign = action.delta >= 0 ? '+' : '';
             showOsd(`${sign}${Math.round(action.delta)}s  (${formatDuration(target)})`);
@@ -1045,7 +1206,9 @@ export function App() {
           if (snap.isMpvMode) {
             if (nowDuration > 0) {
               const target = nowDuration * (action.percent / 100);
-              void mpvApi.seek(target, false);
+              void mpvApi
+                .seek(target, false)
+                .catch((err) => reportError('Error al buscar posición en libmpv', err));
               clock.setCurrentTime(target);
               showOsd(`${action.percent}%  (${formatDuration(target)})`);
             }
@@ -1064,7 +1227,9 @@ export function App() {
         case 'FrameStep': {
           if (!snap.hasVideo) return;
           if (snap.isMpvMode) {
-            void mpvApi.frameStep(action.forward);
+            void mpvApi
+              .frameStep(action.forward)
+              .catch((err) => reportError('Error al avanzar cuadro en libmpv', err));
             setIsPlaying(false);
             showOsd(action.forward ? 'Cuadro +1' : 'Cuadro -1');
             break;
@@ -1122,7 +1287,9 @@ export function App() {
         }
         case 'ExitFullscreen': {
           if (isDesktopTauri && snap.fullscreen) {
-            void setNativeFullscreen(false).then((ok) => {
+            void setNativeFullscreen(false, (err) =>
+              reportError('No se pudo salir de pantalla completa', err),
+            ).then((ok) => {
               if (ok) setFullscreen(false);
             });
           } else if (document.fullscreenElement) {
@@ -1182,6 +1349,7 @@ export function App() {
       bumpControlsActivity,
       isDesktopTauri,
       openFilePicker,
+      reportError,
       selectPlaylistIndex,
       showOsd,
       toggleFullscreen,
@@ -1217,7 +1385,9 @@ export function App() {
       if (isMpvMode) {
         if (nowDuration > 0) {
           const t = nowDuration * ratio;
-          void mpvApi.seek(t, false);
+          void mpvApi
+            .seek(t, false)
+            .catch((err) => reportError('Error al buscar posición en libmpv', err));
           clock.setCurrentTime(t);
         }
         return;
@@ -1231,7 +1401,7 @@ export function App() {
         clock.setCurrentTime(t);
       }
     },
-    [isMpvMode],
+    [isMpvMode, reportError],
   );
 
   const volumeAtClientX = useCallback(
@@ -1399,7 +1569,7 @@ export function App() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.m4v,.flac,.opus,.alac,.m4a"
+        accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.ts,.ogv,.3gp,.mpg,.mpeg,.m4v,.flac,.opus,.alac,.m4a,.wma"
         className="hidden"
         onChange={(e) => {
           const files = e.currentTarget.files;
@@ -1471,9 +1641,24 @@ export function App() {
             selectPlaylistIndex(nextIdx);
           }
         }}
-        onError={() => {
+        onError={(e) => {
           if (isMpvModeRef.current || !currentItem) return;
-          if (shouldAllowMpvFallbackOnError(mpvAvailableRef.current, currentItem, mpvFallbackIds)) {
+          if (!e.currentTarget.getAttribute('src')) return;
+          const mediaError = e.currentTarget.error;
+          const title = formatMediaPlaybackError(mediaError?.code, currentItem.isAudio);
+          const detail =
+            mediaError?.message?.trim() ||
+            `MediaError code ${mediaError?.code ?? 'desconocido'} — ${currentItem.title}`;
+          setIsPlaying(false);
+          if (
+            shouldAllowMpvFallbackOnError(
+              mpvAvailableRef.current,
+              currentItem,
+              mpvFallbackIds,
+              htmlFallbackIdsRef.current,
+            )
+          ) {
+            reportError(`${title} — intentando libmpv`, detail);
             setMpvFallbackIds((prev) => {
               const next = new Set(prev);
               next.add(currentItem.id);
@@ -1481,11 +1666,8 @@ export function App() {
             });
             return;
           }
-          showOsd(
-            currentItem.isAudio
-              ? 'Formato de audio no compatible con el motor web'
-              : 'Error de reproducción',
-          );
+          showOsd(title);
+          reportError(title, detail);
         }}
         className={!isMpvMode && hasVideo ? 'size-full object-contain bg-canvas block' : 'hidden'}
       />
@@ -1710,6 +1892,14 @@ export function App() {
           onVolumeAtClientX={volumeAtClientX}
           onAction={handleAction}
           onCycleSpeed={cycleSpeed}
+        />
+      )}
+
+      {activeError && (
+        <ErrorBanner
+          error={activeError}
+          hasBottomBar={hasSource}
+          onDismiss={clearError}
         />
       )}
 

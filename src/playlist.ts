@@ -10,6 +10,8 @@ const VIDEO_EXTS = new Set([
   '3gp',
   'mpeg',
   'mpg',
+  'ts',
+  'flv',
 ]);
 
 const AUDIO_EXTS = new Set([

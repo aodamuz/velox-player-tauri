@@ -30,9 +30,13 @@ export function shouldUseTransparentWebview(isMpvMode: boolean, hasVideo: boolea
 
 export function shouldUseMpvForMedia(
   mpvAvailable: boolean,
-  item: { isAudio: boolean; path?: string } | null,
+  item: { isAudio: boolean; path?: string; id?: string } | null,
+  htmlFallbackIds?: ReadonlySet<string>,
 ): boolean {
   if (!mpvAvailable || !item || !item.path || item.isAudio) {
+    return false;
+  }
+  if (item.id && htmlFallbackIds?.has(item.id)) {
     return false;
   }
   return true;
@@ -42,11 +46,84 @@ export function shouldAllowMpvFallbackOnError(
   mpvAvailable: boolean,
   item: { isAudio: boolean; path?: string; id: string } | null,
   fallbackIds: ReadonlySet<string>,
+  htmlFallbackIds?: ReadonlySet<string>,
 ): boolean {
   if (!mpvAvailable || !item || !item.path || item.isAudio) {
     return false;
   }
+  if (htmlFallbackIds?.has(item.id)) {
+    return false;
+  }
   return !fallbackIds.has(item.id);
+}
+
+export function isFatalMpvInitError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : String(error ?? '');
+  return (
+    message.includes('Failed to initialize libmpv') ||
+    message.includes('Unsupported native window handle')
+  );
+}
+
+export function formatMediaPlaybackError(
+  errorCode: number | null | undefined,
+  isAudio: boolean,
+): string {
+  if (isAudio) {
+    return 'Formato de audio no compatible con el motor web';
+  }
+  // HTMLMediaElement MediaError codes: 1=ABORTED, 2=NETWORK, 3=DECODE, 4=SRC_NOT_SUPPORTED
+  switch (errorCode) {
+    case 2:
+      return 'Error de red al cargar el video';
+    case 3:
+      return 'Error al decodificar el video';
+    case 4:
+      return 'Formato o códec de video no compatible';
+    default:
+      return 'Error de reproducción';
+  }
+}
+
+export function formatErrorDetail(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message || error.name || 'Error desconocido';
+  }
+  if (typeof error === 'string') {
+    const trimmed = error.trim();
+    return trimmed.length > 0 ? trimmed : 'Error desconocido';
+  }
+  if (error && typeof error === 'object' && 'message' in error) {
+    const msg = (error as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim().length > 0) {
+      return msg.trim();
+    }
+  }
+  try {
+    const json = JSON.stringify(error);
+    if (json && json !== '{}' && json !== 'null' && json !== 'undefined') {
+      return json;
+    }
+  } catch {
+    // ignore circular references
+  }
+  const fallback = String(error ?? '').trim();
+  return fallback && fallback !== '[object Object]' ? fallback : 'Error desconocido';
+}
+
+export function isAbortError(error: unknown): boolean {
+  if (error instanceof Error) {
+    return error.name === 'AbortError';
+  }
+  if (error && typeof error === 'object' && 'name' in error) {
+    return (error as { name?: unknown }).name === 'AbortError';
+  }
+  return false;
 }
 
 export function shouldShutdownMpv(

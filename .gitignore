@@ -11,6 +11,8 @@
 # CI release packages
 /dist-release/
 /dist-source/
+/release-assets/
+/velox-player-source.zip
 
 # CI-generated libmpv files
 /mpv-dev.7z

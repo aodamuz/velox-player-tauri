@@ -368,9 +368,15 @@ export class VeloxAudioGraph {
   private highMidEndBin = 0;
   private trebleEndBin = 0;
   private idleSuspendTimer: number | null = null;
+  private onError?: (error: unknown) => void;
 
-  constructor(initialEnabled: boolean) {
+  constructor(initialEnabled: boolean, onError?: (error: unknown) => void) {
     this.enabled = initialEnabled;
+    this.onError = onError;
+  }
+
+  public setErrorHandler(onError?: (error: unknown) => void): void {
+    this.onError = onError;
   }
 
   private clearIdleSuspendTimer(): void {
@@ -476,7 +482,14 @@ export class VeloxAudioGraph {
       void ctx.resume().catch(() => {});
     }
 
-    const source = ctx.createMediaElementSource(element);
+    let source: MediaElementAudioSourceNode;
+    try {
+      source = ctx.createMediaElementSource(element);
+    } catch (err) {
+      this.attachedElement = null;
+      this.onError?.(err);
+      return;
+    }
     this.source = source;
 
     const analyser = ctx.createAnalyser();
