@@ -4,18 +4,30 @@ import tailwindcss from '@tailwindcss/vite';
 
 const host = process.env.TAURI_DEV_HOST;
 
-export default defineConfig({
-  plugins: [preact({ reactAliasesEnabled: false }), tailwindcss()],
-  optimizeDeps: {
-    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
-  },
-  assetsInclude: ['**/*.wasm'],
-  clearScreen: false,
-  envPrefix: ['VITE_', 'TAURI_ENV_'],
-  build: {
-    target: 'esnext',
-    minify: 'oxc',
-    cssMinify: true,
+export default defineConfig(({ command }) => {
+  const isBuild = command === 'build';
+
+  return {
+    plugins: [
+      preact({
+        reactAliasesEnabled: false,
+        devToolsEnabled: !isBuild,
+        devtoolsInProd: false,
+        prefreshEnabled: !isBuild,
+      }),
+      tailwindcss(),
+    ],
+    optimizeDeps: {
+      exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+    },
+    assetsInclude: ['**/*.wasm'],
+    clearScreen: false,
+    envPrefix: ['VITE_', 'TAURI_ENV_'],
+    build: {
+      target: 'esnext',
+      minify: 'oxc',
+      cssMinify: true,
+      chunkSizeWarningLimit: 650,
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -62,6 +74,7 @@ export default defineConfig({
           port: 3001,
         }
       : undefined,
-    allowedHosts: true,
-  },
+      allowedHosts: true,
+    },
+  };
 });

@@ -1,4 +1,6 @@
 import type { ComponentChildren, RefObject } from 'preact';
+import { useRef } from 'preact/hooks';
+import { PlaybackClock, usePlaybackClock } from '../playbackClock';
 import type { PlayerAction } from '../shortcuts';
 import { formatDuration } from '../shortcuts';
 import {
@@ -19,8 +21,7 @@ import { SeekBar } from './SeekBar';
 interface PlayerControlBarProps {
   hasVideo: boolean;
   isPlaying: boolean;
-  currentTime: number;
-  duration: number;
+  playbackClock: PlaybackClock;
   volume: number;
   muted: boolean;
   compressorEnabled: boolean;
@@ -36,7 +37,7 @@ interface PlayerControlBarProps {
   onDragSeekChange: (dragging: boolean) => void;
   onDragVolumeChange: (dragging: boolean) => void;
   onSeekRatio: (ratio: number) => void;
-  onVolumeAtClientX: (clientX: number) => void;
+  onVolumeAtClientX: (clientX: number, cachedRect?: DOMRect | null) => void;
   onAction: (action: PlayerAction) => void;
   onCycleSpeed: () => void;
 }
@@ -47,11 +48,19 @@ function formatSpeed(speed: number): string {
   return `${trimmed}x`;
 }
 
+function PlaybackTimeReadout({ clock }: { clock: PlaybackClock }) {
+  const { currentTime, duration } = usePlaybackClock(clock);
+  return (
+    <span className="ml-1 sm:ml-2.5 font-mono text-micro sm:text-caption text-ink-time whitespace-nowrap shrink-0 tabular-nums">
+      {formatDuration(currentTime)} <span className="text-ink-subtle">/</span> {formatDuration(duration)}
+    </span>
+  );
+}
+
 export function PlayerControlBar({
   hasVideo,
   isPlaying,
-  currentTime,
-  duration,
+  playbackClock,
   volume,
   muted,
   compressorEnabled,
@@ -71,7 +80,15 @@ export function PlayerControlBar({
   onAction,
   onCycleSpeed,
 }: PlayerControlBarProps) {
-  const volPct = muted ? 0 : Math.min(100, Math.max(0, volume * 100));
+  const volRectRef = useRef<DOMRect | null>(null);
+  const volRatio = muted ? 0 : Math.min(1, Math.max(0, volume));
+  const volPct = volRatio * 100;
+
+  const measureVolBar = (): DOMRect | null => {
+    const rect = volBarRef.current?.getBoundingClientRect() ?? null;
+    volRectRef.current = rect;
+    return rect;
+  };
 
   const dockContent = (
     <div
@@ -82,8 +99,7 @@ export function PlayerControlBar({
       }
     >
       <SeekBar
-        currentTime={currentTime}
-        duration={duration}
+        clock={playbackClock}
         dragging={draggingSeek}
         onDragChange={onDragSeekChange}
         onSeekRatio={onSeekRatio}
@@ -126,9 +142,7 @@ export function PlayerControlBar({
             <NextIcon />
           </ControlButton>
 
-          <span className="ml-1 sm:ml-2.5 font-mono text-micro sm:text-caption text-ink-time whitespace-nowrap shrink-0 tabular-nums">
-            {formatDuration(currentTime)} <span className="text-ink-subtle">/</span> {formatDuration(duration)}
-          </span>
+          <PlaybackTimeReadout clock={playbackClock} />
         </div>
 
         {/* Right Utility Cluster */}
@@ -151,14 +165,16 @@ export function PlayerControlBar({
             aria-valuemax={100}
             aria-valuenow={Math.round(volPct)}
             aria-valuetext={`${Math.round(volPct)}%`}
+            onPointerEnter={measureVolBar}
             onPointerDown={(e) => {
+              const rect = measureVolBar();
               e.currentTarget.setPointerCapture(e.pointerId);
               onDragVolumeChange(true);
-              onVolumeAtClientX(e.clientX);
+              onVolumeAtClientX(e.clientX, rect);
             }}
             onPointerMove={(e) => {
               if (draggingVolume) {
-                onVolumeAtClientX(e.clientX);
+                onVolumeAtClientX(e.clientX, volRectRef.current ?? measureVolBar());
               }
             }}
             onPointerUp={(e) => {
@@ -166,6 +182,7 @@ export function PlayerControlBar({
                 onDragVolumeChange(false);
                 e.currentTarget.releasePointerCapture(e.pointerId);
               }
+              volRectRef.current = null;
             }}
             onKeyDown={(e) => {
               if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
@@ -178,18 +195,23 @@ export function PlayerControlBar({
                 onAction({ type: 'AdjustVolume', delta: -0.05 });
               }
             }}
-            onPointerCancel={() => onDragVolumeChange(false)}
+            onPointerCancel={() => {
+              volRectRef.current = null;
+              onDragVolumeChange(false);
+            }}
             className="w-20 h-10 mx-1.5 items-center touch-none cursor-pointer hidden sm:flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 group"
           >
             <div className="relative w-full h-1 rounded-full bg-white/18">
               <div
-                className="h-full rounded-full bg-ink-control"
-                style={{ width: `${volPct}%` }}
+                className="h-full w-full origin-left rounded-full bg-ink-control"
+                style={{ transform: `scaleX(${volRatio})` }}
               />
               <div
-                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-2.5 rounded-full bg-white shadow transition-transform group-hover:scale-125"
-                style={{ left: `${volPct}%` }}
-              />
+                className="pointer-events-none absolute inset-0"
+                style={{ transform: `translate3d(${volPct}%, 0, 0)` }}
+              >
+                <div className="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 size-2.5 rounded-full bg-white shadow transition-transform group-hover:scale-125" />
+              </div>
             </div>
           </div>
 

@@ -46,6 +46,23 @@ const _colorB = new THREE.Color();
 const _colorOut = new THREE.Color();
 const _capColor = new THREE.Color();
 
+// Precomputed trigonometric lookup tables for static circular wave vertices
+const WAVE_COS = new Float32Array(WAVE_COUNT);
+const WAVE_SIN = new Float32Array(WAVE_COUNT);
+const WAVE_SIN_3 = new Float32Array(WAVE_COUNT);
+const WAVE_NORM_X = new Float32Array(WAVE_COUNT);
+for (let i = 0; i < WAVE_COUNT; i++) {
+  const theta = (i / WAVE_COUNT) * Math.PI * 2;
+  WAVE_COS[i] = Math.cos(theta);
+  WAVE_SIN[i] = Math.sin(theta);
+  WAVE_SIN_3[i] = Math.sin(theta * 3);
+  WAVE_NORM_X[i] = (i / (WAVE_COUNT - 1) - 0.5) * 11.6;
+}
+const WAVE_COS_3_BUF = new Float32Array(WAVE_COUNT);
+for (let i = 0; i < WAVE_COUNT; i++) {
+  WAVE_COS_3_BUF[i] = Math.cos((i / WAVE_COUNT) * Math.PI * 6);
+}
+
 function isSoftwareWebGLContext(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -131,6 +148,7 @@ export class AudioStage3D {
     active: boolean;
   }> = [];
   private lastShockwaveMs = 0;
+  private activeShockwaveCount = 0;
 
   private snapshot: AudioAnalysisSnapshot = createAudioAnalysisSnapshot(BAND_COUNT, WAVE_COUNT);
   private smoothedBands = new Float32Array(BAND_COUNT);
@@ -162,6 +180,7 @@ export class AudioStage3D {
 
   private clock = new THREE.Clock();
   private frameId = 0;
+  private softwareTimerId = 0;
   private disposed = false;
   private paletteAnimating = false;
   private resizeObserver: ResizeObserver;
@@ -191,13 +210,17 @@ export class AudioStage3D {
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
 
+    const probeCanvas = document.createElement('canvas');
+    const probeGl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    this.isSoftwareGl = probeGl ? isSoftwareWebGLContext(probeGl) : false;
+    probeGl?.getExtension('WEBGL_lose_context')?.loseContext();
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
     });
-    this.isSoftwareGl = isSoftwareWebGLContext(this.renderer.getContext());
     const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -756,7 +779,9 @@ export class AudioStage3D {
   private spawnShockwave(strength: number): void {
     const slot = this.shockwaves.find((s) => !s.active);
     if (!slot) return;
+    if (slot.active) return;
     slot.active = true;
+    this.activeShockwaveCount++;
     slot.mesh.visible = true;
     slot.mesh.scale.setScalar(1);
     slot.material.opacity = Math.min(0.55, 0.24 + strength * 0.28);
@@ -774,7 +799,10 @@ export class AudioStage3D {
         duration: 0.5,
         ease: 'power2.out',
         onComplete: () => {
-          slot.active = false;
+          if (slot.active) {
+            slot.active = false;
+            this.activeShockwaveCount = Math.max(0, this.activeShockwaveCount - 1);
+          }
           slot.mesh.visible = false;
         },
       });
@@ -798,14 +826,14 @@ export class AudioStage3D {
   }
 
   private wakeLoop(): void {
-    if (!this.disposed && !document.hidden && this.frameId === 0) {
+    if (!this.disposed && !document.hidden && this.frameId === 0 && this.softwareTimerId === 0) {
       this.clock.getDelta();
       this.startLoop();
     }
   }
 
   private startLoop(): void {
-    if (this.disposed || this.frameId !== 0) return;
+    if (this.disposed || this.frameId !== 0 || this.softwareTimerId !== 0) return;
     this.tick();
   }
 
@@ -814,6 +842,41 @@ export class AudioStage3D {
       cancelAnimationFrame(this.frameId);
       this.frameId = 0;
     }
+    if (this.softwareTimerId !== 0) {
+      window.clearTimeout(this.softwareTimerId);
+      this.softwareTimerId = 0;
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (typeof gl.fenceSync !== 'function') {
+      this.softwareTimerId = window.setTimeout(() => {
+        this.softwareTimerId = 0;
+        cb();
+      }, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed || document.hidden) {
+        if (sync) gl.deleteSync(sync);
+        this.softwareTimerId = 0;
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.softwareTimerId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.softwareTimerId = window.setTimeout(() => {
+          this.softwareTimerId = 0;
+          cb();
+        }, 80);
+      }
+    };
+    this.softwareTimerId = window.setTimeout(poll, 5);
   }
 
   private tick = (): void => {
@@ -1065,12 +1128,20 @@ export class AudioStage3D {
     _colorB.copy(pal.primary);
     _capColor.copy(pal.primary).lerp(pal.accent, 0.35);
     const crownSpin = vt * 0.18;
+    const bandExpUp = 1 - Math.exp(-110 * delta);
+    const bandExpDown = 1 - Math.exp(-20 * delta);
+    const updateColors = soundActive || this.paletteAnimating;
+    const wOrb = s.orbitalBlend + s.crystalBlend + s.waveBlend;
+    const wSpec = s.spectrumBlend;
+    const wVort = s.vortexBlend;
+    const radR = (this.currentMode === 'crystal' ? 3.05 : 2.68) + s.bassSmooth * 0.28 * s.activity;
+    const invBands = 1 / BAND_COUNT;
+    const invBandSpan = 1 / (BAND_COUNT - 1);
 
     for (let i = 0; i < BAND_COUNT; i++) {
       const target = Math.min(1.45, this.snapshot.bands[i] * gain) * s.activity;
       const prev = this.smoothedBands[i];
-      const rate = target > prev ? 110 : 20;
-      const next = prev + (target - prev) * (1 - Math.exp(-rate * delta));
+      const next = prev + (target - prev) * (target > prev ? bandExpUp : bandExpDown);
       this.smoothedBands[i] = next;
 
       const barH = 0.08 + next * 2.85;
@@ -1085,30 +1156,24 @@ export class AudioStage3D {
       }
 
       // Base radial crown (Orbital / Crystal / Wave)
-      const angle = (i / BAND_COUNT) * Math.PI * 2 + crownSpin;
-      const radR = (this.currentMode === 'crystal' ? 3.05 : 2.68) + s.bassSmooth * 0.28 * s.activity;
+      const angle = i * invBands * Math.PI * 2 + crownSpin;
       const rx = Math.cos(angle) * radR;
       const rz = Math.sin(angle) * radR;
       const ry = -1.35;
 
       // Spectrum Cathedral wall
-      const normX = i / (BAND_COUNT - 1) - 0.5;
+      const normX = i * invBandSpan - 0.5;
       const sx = normX * 10.8;
-      const sz = -2.2 + Math.pow(normX * 2, 2) * 1.45;
+      const sz = -2.2 + normX * normX * 5.8;
       const sy = -1.65;
 
       // Vortex Double-Helix spiral
-      const helixPair = i % 2 === 0 ? 0 : Math.PI;
-      const helixProgress = i / (BAND_COUNT - 1) - 0.5; // -0.5 .. 0.5
-      const helixAngle = helixProgress * Math.PI * 4.5 + vt * 0.65 + helixPair;
-      const helixR = 2.15 + Math.abs(helixProgress) * 1.15 + next * 0.35;
+      const helixPair = (i & 1) === 0 ? 0 : Math.PI;
+      const helixAngle = normX * Math.PI * 4.5 + vt * 0.65 + helixPair;
+      const helixR = 2.15 + Math.abs(normX) * 1.15 + next * 0.35;
       const vx = Math.cos(helixAngle) * helixR;
       const vz = Math.sin(helixAngle) * helixR;
-      const vy = helixProgress * 3.1 - 0.3;
-
-      const wOrb = s.orbitalBlend + s.crystalBlend + s.waveBlend;
-      const wSpec = s.spectrumBlend;
-      const wVort = s.vortexBlend;
+      const vy = normX * 3.1 - 0.3;
 
       const px = rx * wOrb + sx * wSpec + vx * wVort;
       const py = ry * wOrb + sy * wSpec + vy * wVort;
@@ -1126,78 +1191,91 @@ export class AudioStage3D {
       _dummy.updateMatrix();
       this.peakCaps.setMatrixAt(i, _dummy.matrix);
 
-      const freqT = i / (BAND_COUNT - 1);
-      _colorOut.copy(_colorA).lerp(_colorB, freqT);
-      if (next > 0.62) {
-        _colorOut.lerp(pal.accent, Math.min(0.38, (next - 0.62) * 0.55));
+      if (updateColors) {
+        _colorOut.copy(_colorA).lerp(_colorB, i * invBandSpan);
+        if (next > 0.62) {
+          _colorOut.lerp(pal.accent, Math.min(0.38, (next - 0.62) * 0.55));
+        }
+        this.spectrumBars.setColorAt(i, _colorOut);
       }
-      this.spectrumBars.setColorAt(i, _colorOut);
       if (this.paletteAnimating) {
         this.peakCaps.setColorAt(i, _capColor);
       }
     }
     this.spectrumBars.instanceMatrix.needsUpdate = true;
     this.peakCaps.instanceMatrix.needsUpdate = true;
-    if ((soundActive || this.paletteAnimating) && this.spectrumBars.instanceColor) {
+    if (updateColors && this.spectrumBars.instanceColor) {
       this.spectrumBars.instanceColor.needsUpdate = true;
     }
     if (this.paletteAnimating && this.peakCaps.instanceColor) {
       this.peakCaps.instanceColor.needsUpdate = true;
     }
 
-    // 9. Update Dual 3D Oscilloscope Ribbons
+    // 9. Update Dual 3D Oscilloscope Ribbons (using precomputed trig tables)
+    const wavePos1 = this.wavePositionsPrimary;
+    const wavePos2 = this.wavePositionsSecondary;
+    const baseR = 3.74 + s.bassSmooth * 0.45 * s.activity;
+    const dispMult = 0.95 + s.rmsSmooth * 0.95;
+    const specDispMult = 1.55 + s.rmsSmooth * 0.9;
+    const sinVt2 = Math.sin(vt * 2.0) * 0.16 * s.activity;
+    const cosVt2 = Math.cos(vt * 2.0) * 0.16 * s.activity;
+    const sb = s.spectrumBlend;
+    const invSb = 1 - sb;
+
     for (let i = 0; i < WAVE_COUNT; i++) {
       const wSample = this.snapshot.waveform[i] * gain * s.activity;
-      const theta = (i / WAVE_COUNT) * Math.PI * 2;
-      const baseR = 3.74 + s.bassSmooth * 0.45 * s.activity;
-      const radialDisp = wSample * (0.95 + s.rmsSmooth * 0.95);
+      const radialDisp = wSample * dispMult;
+      const cosT = WAVE_COS[i];
+      const sinT = WAVE_SIN[i];
+      const r1 = baseR + radialDisp;
+      const ox = cosT * r1;
+      const oz = sinT * r1;
+      // sin(theta*3 + vt*2) === sin(theta*3)*cos(vt*2) + cos(theta*3)*sin(vt*2)
+      const oy = 0.08 + WAVE_SIN_3[i] * cosVt2 + WAVE_COS_3_BUF[i] * sinVt2 + wSample * 0.85;
 
-      const ox = Math.cos(theta) * (baseR + radialDisp);
-      const oz = Math.sin(theta) * (baseR + radialDisp);
-      const oy = 0.08 + Math.sin(theta * 3 + vt * 2.0) * 0.16 * s.activity + wSample * 0.85;
-
-      const normX = i / (WAVE_COUNT - 1) - 0.5;
-      const sx = normX * 11.6;
-      const sy = 1.25 + wSample * (1.55 + s.rmsSmooth * 0.9);
+      const sx = WAVE_NORM_X[i];
+      const sy = 1.25 + wSample * specDispMult;
       const sz = -0.65;
 
       const idx3 = i * 3;
-      this.wavePositionsPrimary[idx3] = THREE.MathUtils.lerp(ox, sx, s.spectrumBlend);
-      this.wavePositionsPrimary[idx3 + 1] = THREE.MathUtils.lerp(oy, sy, s.spectrumBlend);
-      this.wavePositionsPrimary[idx3 + 2] = THREE.MathUtils.lerp(oz, sz, s.spectrumBlend);
+      wavePos1[idx3] = ox * invSb + sx * sb;
+      wavePos1[idx3 + 1] = oy * invSb + sy * sb;
+      wavePos1[idx3 + 2] = oz * invSb + sz * sb;
 
-      const ox2 = Math.cos(theta) * (baseR - radialDisp * 0.72 + 0.34);
-      const oz2 = Math.sin(theta) * (baseR - radialDisp * 0.72 + 0.34);
+      const r2 = baseR - radialDisp * 0.72 + 0.34;
+      const ox2 = cosT * r2;
+      const oz2 = sinT * r2;
       const oy2 = -0.45 - wSample * 0.72;
-      this.wavePositionsSecondary[idx3] = THREE.MathUtils.lerp(ox2, sx, s.spectrumBlend);
-      this.wavePositionsSecondary[idx3 + 1] = THREE.MathUtils.lerp(oy2, sy * 0.65 - 0.35, s.spectrumBlend);
-      this.wavePositionsSecondary[idx3 + 2] = THREE.MathUtils.lerp(oz2, sz - 0.55, s.spectrumBlend);
+      wavePos2[idx3] = ox2 * invSb + sx * sb;
+      wavePos2[idx3 + 1] = oy2 * invSb + (sy * 0.65 - 0.35) * sb;
+      wavePos2[idx3 + 2] = oz2 * invSb + (sz - 0.55) * sb;
     }
     this.waveLinePrimary.geometry.attributes.position.needsUpdate = true;
     this.waveLineSecondary.geometry.attributes.position.needsUpdate = true;
 
-    // 10. Update Concentric Wave Ripple History Rings (Wave Horizon Mode)
+    // 10. Update Concentric Wave Ripple History Rings (O(1) reference rotation, precomputed trig)
     if (this.waveRingsGroup.visible) {
       this.waveRingsGroup.scale.setScalar(Math.max(0.001, s.waveBlend));
       if (soundActive) {
-        for (let r = WAVE_RING_COUNT - 1; r > 0; r--) {
-          this.waveHistory[r].set(this.waveHistory[r - 1]);
-        }
+        const recycled = this.waveHistory.pop()!;
+        const wf = this.snapshot.waveform;
         for (let i = 0; i < WAVE_COUNT; i++) {
-          this.waveHistory[0][i] = this.snapshot.waveform[i] * gain;
+          recycled[i] = wf[i] * gain;
         }
+        this.waveHistory.unshift(recycled);
       }
       for (let r = 0; r < WAVE_RING_COUNT; r++) {
         const ringR = 1.65 + r * 0.92 + s.bassSmooth * 0.22 * s.activity;
         const buf = this.waveRingBuffers[r];
         const hist = this.waveHistory[r];
+        const ringScale = s.activity * (1.25 - r * 0.14);
         for (let i = 0; i < WAVE_COUNT; i++) {
-          const theta = (i / WAVE_COUNT) * Math.PI * 2;
-          const amp = hist[i] * s.activity * (1.25 - r * 0.14);
+          const amp = hist[i] * ringScale;
+          const rad = ringR + amp * 0.55;
           const idx3 = i * 3;
-          buf[idx3] = Math.cos(theta) * (ringR + amp * 0.55);
+          buf[idx3] = WAVE_COS[i] * rad;
           buf[idx3 + 1] = -0.35 + amp * 1.15;
-          buf[idx3 + 2] = Math.sin(theta) * (ringR + amp * 0.55);
+          buf[idx3 + 2] = WAVE_SIN[i] * rad;
         }
         this.waveRingLines[r].geometry.attributes.position.needsUpdate = true;
       }
@@ -1226,7 +1304,7 @@ export class AudioStage3D {
       this.paletteAnimating ||
       Math.abs(s.entranceScale - 1) > 0.001 ||
       Math.abs(this.camera.fov - 46) > 0.02 ||
-      this.shockwaves.some((sw) => sw.active) ||
+      this.activeShockwaveCount > 0 ||
       gsap.isTweening(this.animState) ||
       gsap.isTweening(this.camera.position);
 
@@ -1235,7 +1313,12 @@ export class AudioStage3D {
       return;
     }
 
-    this.frameId = requestAnimationFrame(this.tick);
+    if (this.isSoftwareGl) {
+      this.frameId = 0;
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
   };
 
   public dispose(): void {
@@ -1254,13 +1337,27 @@ export class AudioStage3D {
     this.controls.dispose();
     this.envRT?.dispose();
 
+    const disposeMat = (m: THREE.Material) => {
+      const rec = m as unknown as Record<string, unknown>;
+      for (const key of Object.keys(rec)) {
+        const val = rec[key];
+        if (val && typeof val === 'object' && 'isTexture' in val) {
+          (val as THREE.Texture).dispose();
+        }
+      }
+      m.dispose();
+    };
+
     this.scene.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
         obj.geometry.dispose();
         if (Array.isArray(obj.material)) {
-          for (const m of obj.material) m.dispose();
+          for (const m of obj.material) disposeMat(m);
         } else {
-          obj.material.dispose();
+          disposeMat(obj.material);
         }
       }
     });

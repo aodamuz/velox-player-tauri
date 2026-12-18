@@ -1,8 +1,5 @@
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
-import { listen, UnlistenFn } from '@tauri-apps/api/event';
-import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import type { UnlistenFn } from '@tauri-apps/api/event';
 
 export interface MpvStatePayload {
   currentTime: number;
@@ -19,11 +16,7 @@ export const MEDIA_EXTENSIONS = [
 export async function detectMpvBackend(): Promise<boolean> {
   if (!isTauri()) return false;
   try {
-    const available = await invoke<boolean>('mpv_is_available');
-    if (available) {
-      await invoke('mpv_init');
-    }
-    return available;
+    return await invoke<boolean>('mpv_is_available');
   } catch {
     return false;
   }
@@ -40,6 +33,7 @@ export async function takePendingFiles(): Promise<string[]> {
 
 export async function listenOpenFiles(cb: (paths: string[]) => void): Promise<UnlistenFn> {
   if (!isTauri()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
   return listen<string[]>('velox://open-files', (e) => {
     if (Array.isArray(e.payload) && e.payload.length > 0) {
       cb(e.payload);
@@ -49,6 +43,7 @@ export async function listenOpenFiles(cb: (paths: string[]) => void): Promise<Un
 
 export async function listenResetPlayer(cb: () => void): Promise<UnlistenFn> {
   if (!isTauri()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
   return listen('velox://reset-player', () => {
     cb();
   });
@@ -59,6 +54,7 @@ export async function listenNativeDrop(
   onDrop: (paths: string[]) => void,
 ): Promise<UnlistenFn> {
   if (!isTauri()) return () => {};
+  const { getCurrentWebview } = await import('@tauri-apps/api/webview');
   return getCurrentWebview().onDragDropEvent((event) => {
     if (event.payload.type === 'enter' || event.payload.type === 'over') {
       onHover(true);
@@ -75,6 +71,7 @@ export async function listenNativeDrop(
 
 export async function openNativeMediaDialog(): Promise<string[] | null> {
   if (!isTauri()) return null;
+  const { open: openDialog } = await import('@tauri-apps/plugin-dialog');
   const selected = await openDialog({
     multiple: true,
     filters: [
@@ -95,6 +92,7 @@ export function resolveWebMediaUrl(path: string): string {
 export async function setNativeFullscreen(fullscreen: boolean): Promise<boolean> {
   if (!isTauri()) return false;
   try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
     const win = getCurrentWindow();
     await win.setFullscreen(fullscreen);
     return true;
@@ -104,6 +102,8 @@ export async function setNativeFullscreen(fullscreen: boolean): Promise<boolean>
 }
 
 export async function listenMpvState(cb: (state: MpvStatePayload) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
   return listen<MpvStatePayload>('mpv://state', (e) => cb(e.payload));
 }
 

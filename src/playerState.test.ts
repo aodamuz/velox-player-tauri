@@ -4,6 +4,9 @@ import {
   createIdlePlaybackSnapshot,
   getNextPlaylistIndexOnEnd,
   resolveHistoryEntryPath,
+  shouldAllowMpvFallbackOnError,
+  shouldAttachHtmlAudioGraph,
+  shouldShutdownMpv,
   shouldShowHistoryButton,
   shouldUseMpvForMedia,
   shouldUseTransparentWebview,
@@ -32,17 +35,44 @@ test('shouldUseTransparentWebview is only true when mpv mode has an active video
   assert.equal(shouldUseTransparentWebview(false, false), false);
 });
 
-test('shouldUseMpvForMedia uses libmpv for video and exotic audio, Web Audio for standard audio', () => {
+test('shouldUseMpvForMedia keeps ALL audio on HTML/JS and routes desktop video to libmpv', () => {
   assert.equal(shouldUseMpvForMedia(false, { isAudio: false, path: '/v/movie.mkv' }), false);
   assert.equal(shouldUseMpvForMedia(true, { isAudio: false, path: '/v/movie.mkv' }), true);
   assert.equal(shouldUseMpvForMedia(true, { isAudio: false, path: '/v/clip.mp4' }), true);
   assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/song.mp3' }), false);
   assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/track.FLAC' }), false);
   assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/voice.opus' }), false);
-  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/legacy.wma' }), true);
-  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/apple.alac' }), true);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/legacy.wma' }), false);
+  assert.equal(shouldUseMpvForMedia(true, { isAudio: true, path: '/m/apple.alac' }), false);
   assert.equal(shouldUseMpvForMedia(true, { isAudio: true }), false);
   assert.equal(shouldUseMpvForMedia(true, null), false);
+});
+
+test('shouldAllowMpvFallbackOnError never enables libmpv fallback for audio', () => {
+  const empty = new Set<string>();
+  const seen = new Set<string>(['path::/v/clip.mp4']);
+  assert.equal(shouldAllowMpvFallbackOnError(true, { id: 'path::/m/a.wma', isAudio: true, path: '/m/a.wma' }, empty), false);
+  assert.equal(shouldAllowMpvFallbackOnError(true, { id: 'path::/m/a.alac', isAudio: true, path: '/m/a.alac' }, empty), false);
+  assert.equal(shouldAllowMpvFallbackOnError(true, { id: 'path::/v/clip.mp4', isAudio: false, path: '/v/clip.mp4' }, empty), true);
+  assert.equal(shouldAllowMpvFallbackOnError(true, { id: 'path::/v/clip.mp4', isAudio: false, path: '/v/clip.mp4' }, seen), false);
+  assert.equal(shouldAllowMpvFallbackOnError(false, { id: 'path::/v/clip.mp4', isAudio: false, path: '/v/clip.mp4' }, empty), false);
+  assert.equal(shouldAllowMpvFallbackOnError(true, { id: 'blob::v', isAudio: false }, empty), false);
+});
+
+test('shouldShutdownMpv only triggers when an active libmpv session is left for HTML/idle', () => {
+  assert.equal(shouldShutdownMpv(false, false), false);
+  assert.equal(shouldShutdownMpv(false, true), false);
+  assert.equal(shouldShutdownMpv(true, true), false);
+  assert.equal(shouldShutdownMpv(true, false), true);
+});
+
+test('shouldAttachHtmlAudioGraph attaches for audio or HTML video with leveler enabled', () => {
+  assert.equal(shouldAttachHtmlAudioGraph(null, false), false);
+  assert.equal(shouldAttachHtmlAudioGraph(null, true), false);
+  assert.equal(shouldAttachHtmlAudioGraph({ isAudio: true }, false), true);
+  assert.equal(shouldAttachHtmlAudioGraph({ isAudio: true }, true), true);
+  assert.equal(shouldAttachHtmlAudioGraph({ isAudio: false }, false), false);
+  assert.equal(shouldAttachHtmlAudioGraph({ isAudio: false }, true), true);
 });
 
 test('resolveHistoryEntryPath extracts native path entries and ignores web blob entries', () => {

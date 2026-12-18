@@ -189,7 +189,7 @@ pub fn run() {
                     }
                     tauri::WindowEvent::Resized(size) => {
                         if let Some(mpv) = window.app_handle().try_state::<mpv_player::MpvState>() {
-                            let _ = mpv_player::mpv_resize(size.width, size.height, mpv);
+                            mpv.resize_if_active(size.width, size.height);
                         }
                     }
                     tauri::WindowEvent::Focused(true) => {

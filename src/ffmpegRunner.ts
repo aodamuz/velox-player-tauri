@@ -1,7 +1,5 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
   buildFfmpegArgs,
   buildFfmpegCodecArgs,
@@ -68,7 +66,7 @@ interface NativeFfmpegBatchResult {
 
 let wasmFfmpeg: FFmpeg | null = null;
 let wasmLoadPromise: Promise<FFmpeg> | null = null;
-let nativeFfmpegChecked = false;
+let nativeFfmpegChecked: boolean | null = null;
 
 async function ensureWasmFfmpeg(): Promise<FFmpeg> {
   if (wasmFfmpeg && wasmFfmpeg.loaded) {
@@ -103,9 +101,17 @@ async function ensureWasmFfmpeg(): Promise<FFmpeg> {
 }
 
 function triggerBrowserDownload(bytes: Uint8Array, filename: string, mimeType: string): void {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const blob = new Blob([copy.buffer], { type: mimeType });
+  const blobPart: BlobPart =
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer
+      : (() => {
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          return copy.buffer;
+        })();
+  const blob = new Blob([blobPart], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -117,6 +123,27 @@ function triggerBrowserDownload(bytes: Uint8Array, filename: string, mimeType: s
   window.setTimeout(() => {
     URL.revokeObjectURL(url);
   }, 4000);
+}
+
+function createProgressGate(minDelta = 0.01, minIntervalMs = 65): (progress: number, force?: boolean) => boolean {
+  let lastProgress = -1;
+  let lastTime = 0;
+  return (progress: number, force = false): boolean => {
+    const now = performance.now();
+    if (
+      force ||
+      progress <= 0 ||
+      progress >= 0.99 ||
+      lastProgress < 0 ||
+      Math.abs(progress - lastProgress) >= minDelta ||
+      now - lastTime >= minIntervalMs
+    ) {
+      lastProgress = progress;
+      lastTime = now;
+      return true;
+    }
+    return false;
+  };
 }
 
 export function startConversionBatch(
@@ -172,18 +199,20 @@ export function startConversionBatch(
 
       if (nativeJobs.length > 0) {
         let nativeAvailable = nativeFfmpegChecked;
-        if (!nativeAvailable) {
+        if (nativeAvailable === null) {
           try {
             nativeAvailable = await invoke<boolean>('ffmpeg_is_available');
-            if (nativeAvailable) {
-              nativeFfmpegChecked = true;
-            }
           } catch {
             nativeAvailable = false;
           }
+          nativeFfmpegChecked = nativeAvailable;
         }
 
         if (nativeAvailable) {
+          const [{ open: openDialog }, { listen }] = await Promise.all([
+            import('@tauri-apps/plugin-dialog'),
+            import('@tauri-apps/api/event'),
+          ]);
           const pickedDir = await openDialog({
             directory: true,
             multiple: false,
@@ -219,12 +248,20 @@ export function startConversionBatch(
           });
 
           let latestCompleted = 0;
+          let lastJobIndex = 0;
+          const shouldEmit = createProgressGate();
           const unlisten = await listen<NativeFfmpegProgressPayload>(
             'velox://ffmpeg-progress',
             (ev) => {
               const p = ev.payload;
-              if (p.status === 'done') {
+              const isJobDone = p.status === 'done';
+              if (isJobDone) {
                 latestCompleted += 1;
+              }
+              const jobChanged = p.jobIndex !== lastJobIndex;
+              lastJobIndex = p.jobIndex;
+              if (!shouldEmit(p.progress, isJobDone || jobChanged)) {
+                return;
               }
               onProgress({
                 status: 'converting',
@@ -347,6 +384,8 @@ export function startConversionBatch(
     if (cancelled) return;
 
     const fmt = getFormatOption(targetFormat);
+    const hasFileItem = items.some((it) => Boolean(it.file));
+    const ffmpegFsMod = hasFileItem ? await import('@ffmpeg/ffmpeg') : null;
     const failed: string[] = [];
     let completed = 0;
 
@@ -379,6 +418,8 @@ export function startConversionBatch(
       let usedWorkerFs = false;
       const outFilename = buildOutputFilename(item.title, targetFormat);
       const outMemName = `velox_out_${i}.${fmt.extension}`;
+      const failedSnapshot = [...failed];
+      const shouldEmit = createProgressGate();
 
       onProgress({
         status: 'converting',
@@ -387,13 +428,14 @@ export function startConversionBatch(
         fileName: item.title,
         targetFormat,
         progress: 0,
-        failed: [...failed],
+        failed: failedSnapshot,
         completed,
       });
 
       const handleProgress = ({ progress }: { progress: number }) => {
         if (cancelled) return;
         const clamped = Number.isFinite(progress) ? Math.max(0, Math.min(0.99, progress)) : 0;
+        if (!shouldEmit(clamped)) return;
         onProgress({
           status: 'converting',
           jobIndex: i,
@@ -401,18 +443,17 @@ export function startConversionBatch(
           fileName: item.title,
           targetFormat,
           progress: clamped,
-          failed: [...failed],
+          failed: failedSnapshot,
           completed,
         });
       };
 
       ffmpeg.on('progress', handleProgress);
       try {
-        if (item.file) {
+        if (item.file && ffmpegFsMod) {
           try {
-            const { FFFSType } = await import('@ffmpeg/ffmpeg');
             await ffmpeg.createDir(mountDir);
-            await ffmpeg.mount(FFFSType.WORKERFS, { files: [item.file] }, mountDir);
+            await ffmpeg.mount(ffmpegFsMod.FFFSType.WORKERFS, { files: [item.file] }, mountDir);
             inMemName = `${mountDir}/${item.file.name}`;
             usedWorkerFs = true;
           } catch {

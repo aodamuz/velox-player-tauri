@@ -15,14 +15,16 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
     this.hpL = 0.0;
     this.hpR = 0.0;
     this.limGain = 1.0;
-    this.minReq = 1.0;
-    this.minAge = 0;
 
     this.lookahead = 240;
     this.delayL = new Float32Array(this.lookahead);
     this.delayR = new Float32Array(this.lookahead);
-    this.reqBuf = new Float32Array(this.lookahead);
-    this.reqBuf.fill(1.0);
+    this.dqIdx = new Int32Array(this.lookahead + 1);
+    this.dqVal = new Float32Array(this.lookahead + 1);
+    this.dqCap = this.lookahead + 1;
+    this.dqHead = 0;
+    this.dqTail = 0;
+    this.samplePos = 0;
     this.writeIdx = 0;
     this.lastSr = 0;
 
@@ -60,11 +62,11 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
     this.hpL = 0.0;
     this.hpR = 0.0;
     this.limGain = 1.0;
-    this.minReq = 1.0;
-    this.minAge = 0;
     this.delayL.fill(0);
     this.delayR.fill(0);
-    this.reqBuf.fill(1.0);
+    this.dqHead = 0;
+    this.dqTail = 0;
+    this.samplePos = 0;
     this.writeIdx = 0;
   }
 
@@ -88,11 +90,13 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
       this.lookahead = targetLen;
       this.delayL = new Float32Array(targetLen);
       this.delayR = new Float32Array(targetLen);
-      this.reqBuf = new Float32Array(targetLen);
-      this.reqBuf.fill(1.0);
+      this.dqCap = targetLen + 1;
+      this.dqIdx = new Int32Array(this.dqCap);
+      this.dqVal = new Float32Array(this.dqCap);
+      this.dqHead = 0;
+      this.dqTail = 0;
+      this.samplePos = 0;
       this.writeIdx = 0;
-      this.minReq = 1.0;
-      this.minAge = 0;
     }
   }
 
@@ -103,13 +107,15 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
       return true;
     }
 
-    const channels = Math.min(input.length, output.length);
+    const inLen = input.length;
+    const outLen = output.length;
+    const channels = inLen < outLen ? inLen : outLen;
     const frames = input[0].length;
 
     if (!this.enabled && this.mix < 1e-4) {
       this.mix = 0.0;
-      for (let c = 0; c < output.length; c++) {
-        const src = input[c < input.length ? c : 0];
+      for (let c = 0; c < outLen; c++) {
+        const src = input[c < inLen ? c : 0];
         if (src) output[c].set(src);
       }
       return true;
@@ -140,111 +146,156 @@ class VeloxAgcProcessor extends AudioWorkletProcessor {
     const limAttack = this.limAttack;
     const limRelease = this.limRelease;
     const la = this.lookahead;
+    const dqCap = this.dqCap;
+    const delayL = this.delayL;
+    const delayR = this.delayR;
+    const dqIdx = this.dqIdx;
+    const dqVal = this.dqVal;
+
+    // Hoist state into locals for tight JIT register allocation
+    let hpL = this.hpL;
+    let hpR = this.hpR;
+    let rmsEnv = this.rmsEnv;
+    let inPeakEnv = this.inPeakEnv;
+    let agcGain = this.agcGain;
+    let limGain = this.limGain;
+    let mix = this.mix;
+    let writeIdx = this.writeIdx;
+    let dqHead = this.dqHead;
+    let dqTail = this.dqTail;
+    let samplePos = this.samplePos;
+
+    // Prevent int32 overflow during marathon playback (~10 hours at 48 kHz)
+    if (samplePos > 0x70000000) {
+      const shift = samplePos - la - 1;
+      for (let i = dqHead; i !== dqTail; ) {
+        dqIdx[i] -= shift;
+        if (++i === dqCap) i = 0;
+      }
+      samplePos -= shift;
+    }
 
     const in0 = input[0];
-    const in1 = input.length > 1 ? input[1] : input[0];
+    const in1 = inLen > 1 ? input[1] : in0;
+    const out0 = outLen >= 1 ? output[0] : null;
+    const out1 = outLen >= 2 ? output[1] : null;
+    const isStereo = channels > 1;
 
     for (let f = 0; f < frames; f++) {
       const rawL = in0[f];
       const rawR = in1[f];
-      const sL = Number.isFinite(rawL) ? rawL : 0.0;
-      const sR = Number.isFinite(rawR) ? rawR : 0.0;
+      const sL = rawL - rawL === 0 ? rawL : 0.0;
+      const sR = rawR - rawR === 0 ? rawR : 0.0;
 
       // Sidechain-only 80 Hz HPF so sub-bass rumble doesn't skew perceived loudness
-      this.hpL += hpAlpha * (sL - this.hpL);
-      this.hpR += hpAlpha * (sR - this.hpR);
-      const detL = sL - this.hpL;
-      const detR = sR - this.hpR;
+      hpL += hpAlpha * (sL - hpL);
+      hpR += hpAlpha * (sR - hpR);
+      const detL = sL - hpL;
+      const detR = sR - hpR;
 
-      const meanSq = channels > 1 ? 0.5 * (detL * detL + detR * detR) : detL * detL;
-      this.rmsEnv += rmsAlpha * (meanSq - this.rmsEnv);
-      if (!Number.isFinite(this.rmsEnv) || this.rmsEnv < 0.0) this.rmsEnv = 0.0;
-      const rms = Math.sqrt(this.rmsEnv);
+      const meanSq = isStereo ? 0.5 * (detL * detL + detR * detR) : detL * detL;
+      rmsEnv += rmsAlpha * (meanSq - rmsEnv);
+      if (!(rmsEnv >= 0.0) || rmsEnv === Infinity) rmsEnv = 0.0;
+      const rms = Math.sqrt(rmsEnv);
 
-      const absIn = Math.max(Math.abs(sL), Math.abs(sR));
-      const pkRate = absIn > this.inPeakEnv ? peakAttack : peakRelease;
-      this.inPeakEnv += pkRate * (absIn - this.inPeakEnv);
-      if (!Number.isFinite(this.inPeakEnv) || this.inPeakEnv < 0.0) this.inPeakEnv = 0.0;
+      const aL = sL < 0.0 ? -sL : sL;
+      const aR = sR < 0.0 ? -sR : sR;
+      const absIn = aL > aR ? aL : aR;
+      const pkRate = absIn > inPeakEnv ? peakAttack : peakRelease;
+      inPeakEnv += pkRate * (absIn - inPeakEnv);
+      if (!(inPeakEnv >= 0.0) || inPeakEnv === Infinity) inPeakEnv = 0.0;
 
-      let desiredGain = this.agcGain;
+      let desiredGain = agcGain;
       let agcRate = agcUp;
       if (rms > noiseGate) {
         const rmsGain = targetRms / rms;
-        const peakSafeGain = this.inPeakEnv > 1e-4 ? headroomPeak / this.inPeakEnv : maxGain;
-        desiredGain = Math.min(maxGain, rmsGain, peakSafeGain);
-        if (desiredGain < minGain) desiredGain = minGain;
-        agcRate = desiredGain < this.agcGain ? agcDown : agcUp;
+        const peakSafeGain = inPeakEnv > 1e-4 ? headroomPeak / inPeakEnv : maxGain;
+        desiredGain = rmsGain < peakSafeGain ? rmsGain : peakSafeGain;
+        if (desiredGain > maxGain) desiredGain = maxGain;
+        else if (desiredGain < minGain) desiredGain = minGain;
+        agcRate = desiredGain < agcGain ? agcDown : agcUp;
       } else {
         // Very gently drift back toward unity during extended silence
         desiredGain = 1.0;
         agcRate = agcSilence;
       }
 
-      this.agcGain += agcRate * (desiredGain - this.agcGain);
-      if (!Number.isFinite(this.agcGain)) this.agcGain = 1.0;
+      agcGain += agcRate * (desiredGain - agcGain);
+      if (agcGain - agcGain !== 0) agcGain = 1.0;
 
       // Apply smooth loudness leveling gain (no distortion, no aggressive compression)
-      const cL = sL * this.agcGain;
-      const cR = sR * this.agcGain;
+      const cL = sL * agcGain;
+      const cR = sR * agcGain;
 
-      // Stage 2: 5ms Look-Ahead Safety Limiter (only touches unexpected sharp transients above -0.5 dBFS)
-      const peakAfterLeveler = Math.max(Math.abs(cL), Math.abs(cR));
+      // Stage 2: 5ms Look-Ahead Safety Limiter (O(1) monotone deque)
+      const acL = cL < 0.0 ? -cL : cL;
+      const acR = cR < 0.0 ? -cR : cR;
+      const peakAfterLeveler = acL > acR ? acL : acR;
       const req = peakAfterLeveler > ceiling ? ceiling / peakAfterLeveler : 1.0;
 
-      const idx = this.writeIdx;
-      const outL = this.delayL[idx];
-      const outR = this.delayR[idx];
+      const outL = delayL[writeIdx];
+      const outR = delayR[writeIdx];
+      delayL[writeIdx] = cL;
+      delayR[writeIdx] = cR;
+      if (++writeIdx === la) writeIdx = 0;
 
-      this.delayL[idx] = cL;
-      this.delayR[idx] = cR;
-      this.reqBuf[idx] = req;
-      this.writeIdx = (idx + 1) % la;
-
-      if (req <= this.minReq) {
-        this.minReq = req;
-        this.minAge = 0;
-      } else {
-        this.minAge++;
-        if (this.minAge >= la) {
-          let m = 1.0;
-          let mAge = 0;
-          for (let k = 0; k < la; k++) {
-            const v = this.reqBuf[k];
-            if (v < m) {
-              m = v;
-              mAge = (idx - k + la) % la;
-            }
-          }
-          this.minReq = m;
-          this.minAge = mAge;
+      // Evict expired entries from front of monotone deque
+      const minValidPos = samplePos - la;
+      while (dqHead !== dqTail && dqIdx[dqHead] <= minValidPos) {
+        if (++dqHead === dqCap) dqHead = 0;
+      }
+      // Maintain ascending req order from front to back
+      while (dqHead !== dqTail) {
+        const back = dqTail === 0 ? dqCap - 1 : dqTail - 1;
+        if (dqVal[back] >= req) {
+          dqTail = back;
+        } else {
+          break;
         }
       }
+      dqIdx[dqTail] = samplePos;
+      dqVal[dqTail] = req;
+      if (++dqTail === dqCap) dqTail = 0;
+      samplePos++;
 
-      const limAlpha = this.minReq < this.limGain ? limAttack : limRelease;
-      this.limGain += limAlpha * (this.minReq - this.limGain);
-      if (!Number.isFinite(this.limGain)) this.limGain = 1.0;
+      const minReq = dqVal[dqHead];
+      const limAlpha = minReq < limGain ? limAttack : limRelease;
+      limGain += limAlpha * (minReq - limGain);
+      if (limGain - limGain !== 0) limGain = 1.0;
 
-      let yL = outL * this.limGain;
-      let yR = outR * this.limGain;
+      let yL = outL * limGain;
+      let yR = outR * limGain;
 
       if (yL > 0.995) yL = 0.995;
       else if (yL < -0.995) yL = -0.995;
       if (yR > 0.995) yR = 0.995;
       else if (yR < -0.995) yR = -0.995;
 
-      this.mix += mixAlpha * (targetMix - this.mix);
-      if (this.mix < 0.9999) {
-        const invMix = 1.0 - this.mix;
-        yL = sL * invMix + yL * this.mix;
-        yR = sR * invMix + yR * this.mix;
+      mix += mixAlpha * (targetMix - mix);
+      if (mix < 0.9999) {
+        const invMix = 1.0 - mix;
+        yL = sL * invMix + yL * mix;
+        yR = sR * invMix + yR * mix;
       }
 
-      if (output.length >= 1) output[0][f] = yL;
-      if (output.length >= 2) output[1][f] = yR;
-      for (let c = 2; c < output.length; c++) {
+      if (out0) out0[f] = yL;
+      if (out1) out1[f] = yR;
+      for (let c = 2; c < outLen; c++) {
         output[c][f] = (c & 1) === 0 ? yL : yR;
       }
     }
+
+    this.hpL = hpL;
+    this.hpR = hpR;
+    this.rmsEnv = rmsEnv;
+    this.inPeakEnv = inPeakEnv;
+    this.agcGain = agcGain;
+    this.limGain = limGain;
+    this.mix = mix;
+    this.writeIdx = writeIdx;
+    this.dqHead = dqHead;
+    this.dqTail = dqTail;
+    this.samplePos = samplePos;
 
     return true;
   }
@@ -310,9 +361,23 @@ export class VeloxAudioGraph {
   private bandB0: Uint16Array | null = null;
   private bandB1: Uint16Array | null = null;
   private bandTilt: Float32Array | null = null;
+  private bassStartBin = 0;
+  private bassEndBin = 0;
+  private lowMidEndBin = 0;
+  private midEndBin = 0;
+  private highMidEndBin = 0;
+  private trebleEndBin = 0;
+  private idleSuspendTimer: number | null = null;
 
   constructor(initialEnabled: boolean) {
     this.enabled = initialEnabled;
+  }
+
+  private clearIdleSuspendTimer(): void {
+    if (this.idleSuspendTimer !== null) {
+      window.clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
   }
 
   private createContext(): AudioContext | null {
@@ -350,6 +415,7 @@ export class VeloxAudioGraph {
   // Must be callable synchronously inside user gesture handlers (pointerdown/keydown/drop/click)
   // so browsers & WebViews unlock AudioContext and pre-compile the worklet before media playback.
   public unlock(): void {
+    this.clearIdleSuspendTimer();
     if (!this.ctx) {
       this.ctx = this.createContext();
     }
@@ -366,6 +432,7 @@ export class VeloxAudioGraph {
   }
 
   public async attach(element: HTMLMediaElement): Promise<void> {
+    this.clearIdleSuspendTimer();
     if (this.attachedElement === element && this.ctx) {
       if (this.ctx.state === 'suspended') {
         await this.ctx.resume().catch(() => {});
@@ -524,9 +591,28 @@ export class VeloxAudioGraph {
   }
 
   public resume(): void {
+    this.clearIdleSuspendTimer();
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
     }
+  }
+
+  public suspend(): void {
+    this.clearIdleSuspendTimer();
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  public scheduleIdleSuspend(delayMs = 1500): void {
+    this.clearIdleSuspendTimer();
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    this.idleSuspendTimer = window.setTimeout(() => {
+      this.idleSuspendTimer = null;
+      if (this.ctx && this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    }, delayMs);
   }
 
   public setEnabled(enabled: boolean): void {
@@ -553,20 +639,25 @@ export class VeloxAudioGraph {
       return this.bandsOut;
     }
     const binCount = this.analyser.frequencyBinCount;
-    if (!this.freqData || this.freqData.length !== binCount) {
-      this.freqData = new Uint8Array(binCount);
+    let freqData = this.freqData;
+    if (!freqData || freqData.length !== binCount) {
+      freqData = new Uint8Array(binCount);
+      this.freqData = freqData;
     }
-    this.analyser.getByteFrequencyData(this.freqData);
+    this.analyser.getByteFrequencyData(freqData);
     const step = Math.max(1, Math.floor(binCount / count));
+    const inv255 = 1 / 255;
     for (let i = 0; i < count; i++) {
-      const idx = Math.min(binCount - 1, i * step);
-      this.bandsOut[i] = this.freqData[idx] / 255;
+      const idx = i * step;
+      this.bandsOut[i] = freqData[idx < binCount ? idx : binCount - 1] * inv255;
     }
     return this.bandsOut;
   }
 
   public getAnalysisSnapshot(out: AudioAnalysisSnapshot): void {
-    if (!this.analyser || !this.ctx) {
+    const analyser = this.analyser;
+    const ctx = this.ctx;
+    if (!analyser || !ctx) {
       out.bands.fill(0);
       out.waveform.fill(0);
       out.bass = 0;
@@ -583,144 +674,166 @@ export class VeloxAudioGraph {
       return;
     }
 
-    const binCount = this.analyser.frequencyBinCount;
-    const fftSize = this.analyser.fftSize;
-    const sr = this.ctx.sampleRate || 48000;
+    const binCount = analyser.frequencyBinCount;
+    const fftSize = analyser.fftSize;
+    const sr = ctx.sampleRate || 48000;
     out.sampleRate = sr;
 
-    if (!this.freqData || this.freqData.length !== binCount) {
-      this.freqData = new Uint8Array(binCount);
+    let freqData = this.freqData;
+    if (!freqData || freqData.length !== binCount) {
+      freqData = new Uint8Array(binCount);
+      this.freqData = freqData;
     }
-    if (!this.timeData || this.timeData.length !== fftSize) {
-      this.timeData = new Uint8Array(fftSize);
+    let timeData = this.timeData;
+    if (!timeData || timeData.length !== fftSize) {
+      timeData = new Uint8Array(fftSize);
+      this.timeData = timeData;
     }
 
-    this.analyser.getByteFrequencyData(this.freqData);
-    this.analyser.getByteTimeDomainData(this.timeData);
+    analyser.getByteFrequencyData(freqData);
+    analyser.getByteTimeDomainData(timeData);
 
     // 1. Time-domain waveform + RMS + Peak
-    const waveLen = out.waveform.length;
+    const inv128 = 1 / 128;
+    const inv255 = 1 / 255;
+    const waveform = out.waveform;
+    const waveLen = waveform.length;
     const waveStep = fftSize / waveLen;
     let sumSq = 0;
     let peak = 0;
     for (let i = 0; i < fftSize; i++) {
-      const v = (this.timeData[i] - 128) / 128;
+      const v = (timeData[i] - 128) * inv128;
       sumSq += v * v;
       const av = v < 0 ? -v : v;
       if (av > peak) peak = av;
     }
     for (let i = 0; i < waveLen; i++) {
-      const idx = Math.min(fftSize - 1, Math.floor(i * waveStep));
-      out.waveform[i] = (this.timeData[idx] - 128) / 128;
+      const idx = (i * waveStep) | 0;
+      waveform[i] = (timeData[idx < fftSize ? idx : fftSize - 1] - 128) * inv128;
     }
     const rms = Math.min(1, Math.sqrt(sumSq / fftSize) * 2.4);
     out.rms = rms;
     out.peak = Math.min(1, peak * 1.25);
 
-    // 2. Logarithmic perceptual frequency bands (28 Hz -> min(18000, Nyquist * 0.88))
-    const nyquist = sr * 0.5;
-    const minFreq = 28;
-    const maxFreq = Math.min(18000, nyquist * 0.88);
-    const hzPerBin = nyquist / binCount;
+    // 2. Logarithmic perceptual frequency bands + cached 5-band bin boundaries
     const bandCount = out.bands.length;
+    let bandB0 = this.bandB0;
+    let bandB1 = this.bandB1;
+    let bandTilt = this.bandTilt;
 
     if (
       this.cachedBandSr !== sr ||
       this.cachedBandBinCount !== binCount ||
       this.cachedBandCount !== bandCount ||
-      !this.bandB0 ||
-      !this.bandB1 ||
-      !this.bandTilt
+      !bandB0 ||
+      !bandB1 ||
+      !bandTilt
     ) {
+      const nyquist = sr * 0.5;
+      const minFreq = 28;
+      const maxFreq = Math.min(18000, nyquist * 0.88);
+      const hzPerBin = nyquist / binCount;
+      const logRatio = maxFreq / minFreq;
+
       this.cachedBandSr = sr;
       this.cachedBandBinCount = binCount;
       this.cachedBandCount = bandCount;
-      this.bandB0 = new Uint16Array(bandCount);
-      this.bandB1 = new Uint16Array(bandCount);
-      this.bandTilt = new Float32Array(bandCount);
-      const logRatio = maxFreq / minFreq;
+      bandB0 = new Uint16Array(bandCount);
+      bandB1 = new Uint16Array(bandCount);
+      bandTilt = new Float32Array(bandCount);
+      this.bandB0 = bandB0;
+      this.bandB1 = bandB1;
+      this.bandTilt = bandTilt;
+
       for (let i = 0; i < bandCount; i++) {
         const f0 = minFreq * Math.pow(logRatio, i / bandCount);
         const f1 = minFreq * Math.pow(logRatio, (i + 1) / bandCount);
         const b0 = Math.max(0, Math.min(binCount - 1, Math.floor(f0 / hzPerBin)));
         const b1 = Math.max(b0, Math.min(binCount - 1, Math.ceil(f1 / hzPerBin)));
-        this.bandB0[i] = b0;
-        this.bandB1[i] = b1;
-        this.bandTilt[i] = 1 + (i / bandCount) * 0.45;
+        bandB0[i] = b0;
+        bandB1[i] = b1;
+        bandTilt[i] = (1 + (i / bandCount) * 0.45) * inv255;
       }
+
+      const toBin = (hz: number) => Math.max(0, Math.min(binCount, Math.ceil(hz / hzPerBin)));
+      this.bassStartBin = toBin(20);
+      this.bassEndBin = toBin(160);
+      this.lowMidEndBin = toBin(500);
+      this.midEndBin = toBin(2000);
+      this.highMidEndBin = toBin(6000);
+      this.trebleEndBin = Math.min(binCount, Math.floor(maxFreq / hzPerBin) + 1);
     }
 
+    const bands = out.bands;
     let freqSignalSum = 0;
-    let weightedBinSum = 0;
-    let totalBinMag = 0;
-
     for (let i = 0; i < bandCount; i++) {
-      const b0 = this.bandB0[i];
-      const b1 = this.bandB1[i];
-      const tilt = this.bandTilt[i];
-
+      const b0 = bandB0[i];
+      const b1 = bandB1[i];
       let acc = 0;
-      let count = 0;
       let localMax = 0;
       for (let b = b0; b <= b1; b++) {
-        const mag = this.freqData[b] / 255;
-        acc += mag;
-        if (mag > localMax) localMax = mag;
-        count++;
+        const raw = freqData[b];
+        acc += raw;
+        if (raw > localMax) localMax = raw;
       }
-      // Emphasize local peaks + mild upward tilt on highs for vibrant full-spectrum response
-      const rawVal = count > 0 ? (acc / count) * 0.35 + localMax * 0.65 : 0;
-      const val = Math.min(1, Math.pow(rawVal * tilt, 1.08));
-      out.bands[i] = val;
-      freqSignalSum += val;
+      if (localMax === 0) {
+        bands[i] = 0;
+        continue;
+      }
+      const count = b1 - b0 + 1;
+      const rawVal = ((acc / count) * 0.35 + localMax * 0.65) * bandTilt[i];
+      const val = rawVal > 1 ? 1 : Math.pow(rawVal, 1.08);
+      bands[i] = val > 1 ? 1 : val;
+      freqSignalSum += bands[i];
     }
 
-    // 3. Spectral centroid & 5-band energy profile
+    // 3. Spectral centroid & 5-band energy profile (zero per-bin frequency branches)
+    let weightedBinSum = 0;
+    let totalBinMag = 0;
     let bassSum = 0;
-    let bassCnt = 0;
     let lowMidSum = 0;
-    let lowMidCnt = 0;
     let midSum = 0;
-    let midCnt = 0;
     let highMidSum = 0;
-    let highMidCnt = 0;
     let trebleSum = 0;
-    let trebleCnt = 0;
+
+    const bassStart = this.bassStartBin;
+    const bassEnd = this.bassEndBin;
+    const lowMidEnd = this.lowMidEndBin;
+    const midEnd = this.midEndBin;
+    const highMidEnd = this.highMidEndBin;
+    const trebleEnd = this.trebleEndBin;
 
     for (let b = 0; b < binCount; b++) {
-      const mag = this.freqData[b] / 255;
-      const freq = b * hzPerBin;
-      weightedBinSum += b * mag;
-      totalBinMag += mag;
-
-      if (freq >= 20 && freq < 160) {
-        bassSum += mag;
-        bassCnt++;
-      } else if (freq >= 160 && freq < 500) {
-        lowMidSum += mag;
-        lowMidCnt++;
-      } else if (freq >= 500 && freq < 2000) {
-        midSum += mag;
-        midCnt++;
-      } else if (freq >= 2000 && freq < 6000) {
-        highMidSum += mag;
-        highMidCnt++;
-      } else if (freq >= 6000 && freq <= maxFreq) {
-        trebleSum += mag;
-        trebleCnt++;
-      }
+      const raw = freqData[b];
+      if (raw === 0) continue;
+      weightedBinSum += b * raw;
+      totalBinMag += raw;
+      if (b >= bassStart && b < bassEnd) bassSum += raw;
+      else if (b >= bassEnd && b < lowMidEnd) lowMidSum += raw;
+      else if (b >= lowMidEnd && b < midEnd) midSum += raw;
+      else if (b >= midEnd && b < highMidEnd) highMidSum += raw;
+      else if (b >= highMidEnd && b < trebleEnd) trebleSum += raw;
     }
 
-    out.bass = bassCnt > 0 ? Math.min(1, (bassSum / bassCnt) * 1.25) : 0;
-    out.lowMid = lowMidCnt > 0 ? Math.min(1, (lowMidSum / lowMidCnt) * 1.25) : 0;
-    out.mid = midCnt > 0 ? Math.min(1, (midSum / midCnt) * 1.3) : 0;
-    out.highMid = highMidCnt > 0 ? Math.min(1, (highMidSum / highMidCnt) * 1.4) : 0;
-    out.treble = trebleCnt > 0 ? Math.min(1, (trebleSum / trebleCnt) * 1.55) : 0;
-    out.centroid = totalBinMag > 0.01 ? Math.min(1, (weightedBinSum / totalBinMag) / (binCount * 0.42)) : 0;
+    const bassCnt = bassEnd - bassStart;
+    const lowMidCnt = lowMidEnd - bassEnd;
+    const midCnt = midEnd - lowMidEnd;
+    const highMidCnt = highMidEnd - midEnd;
+    const trebleCnt = trebleEnd - highMidEnd;
+
+    out.bass = bassCnt > 0 ? Math.min(1, (bassSum * inv255 / bassCnt) * 1.25) : 0;
+    out.lowMid = lowMidCnt > 0 ? Math.min(1, (lowMidSum * inv255 / lowMidCnt) * 1.25) : 0;
+    out.mid = midCnt > 0 ? Math.min(1, (midSum * inv255 / midCnt) * 1.3) : 0;
+    out.highMid = highMidCnt > 0 ? Math.min(1, (highMidSum * inv255 / highMidCnt) * 1.4) : 0;
+    out.treble = trebleCnt > 0 ? Math.min(1, (trebleSum * inv255 / trebleCnt) * 1.55) : 0;
+    out.centroid =
+      totalBinMag * inv255 > 0.01
+        ? Math.min(1, weightedBinSum / totalBinMag / (binCount * 0.42))
+        : 0;
 
     // 4. Positive low-end + mid spectral flux transient detector for crisp beat shockwaves
     const lowEnergy = out.bass * 0.68 + out.lowMid * 0.22 + out.mid * 0.1;
-    const flux = Math.max(0, lowEnergy - this.prevLowEnergy);
+    const flux = lowEnergy > this.prevLowEnergy ? lowEnergy - this.prevLowEnergy : 0;
     this.prevLowEnergy = this.prevLowEnergy * 0.72 + lowEnergy * 0.28;
     out.transient = Math.min(1, flux * 6.8);
 

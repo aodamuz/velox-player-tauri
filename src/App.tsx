@@ -6,14 +6,20 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isTauri } from '@tauri-apps/api/core';
 import { VeloxAudioGraph } from './audioCompressor';
-import { ConfirmDialog } from './components/ConfirmDialog';
-import { ContextMenu, ContextMenuState } from './components/ContextMenu';
-import { ConversionPanel } from './components/ConversionPanel';
 import { EmptyStage } from './components/EmptyStage';
-import { HistoryDrawer } from './components/HistoryDrawer';
 import { HistoryIcon } from './components/Icons';
-import { LazyAudioVisualizer, preloadAudioVisualizer } from './components/LazyAudioVisualizer';
-import { PlayerControlBar } from './components/PlayerControlBar';
+import { LazyAudioVisualizer } from './components/LazyAudioVisualizer';
+import {
+  LazyConfirmDialog,
+  LazyContextMenu,
+  LazyConversionPanel,
+  LazyHistoryDrawer,
+  LazyPlayerControlBar,
+  preloadContextMenu,
+  preloadPlayerOverlays,
+} from './components/LazyOverlays';
+import type { ContextMenuState } from './components/ContextMenu';
+import { PlaybackClock } from './playbackClock';
 import type { PaletteId, SensitivityId, VisualizerMode } from './components/visualizer/visualizerOptions';
 import {
   ContextZone,
@@ -42,6 +48,9 @@ import {
   createIdlePlaybackSnapshot,
   getNextPlaylistIndexOnEnd,
   resolveHistoryEntryPath,
+  shouldAllowMpvFallbackOnError,
+  shouldAttachHtmlAudioGraph,
+  shouldShutdownMpv,
   shouldUseMpvForMedia,
   shouldUseTransparentWebview,
 } from './playerState';
@@ -97,8 +106,10 @@ export function App() {
   const [currentIndex, setCurrentIndex] = useState<number>(0);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(0);
+  const playbackClockRef = useRef<PlaybackClock | null>(null);
+  if (!playbackClockRef.current) {
+    playbackClockRef.current = new PlaybackClock();
+  }
   const [volume, setVolume] = useState<number>(initialPrefs.volume);
   const [muted, setMuted] = useState<boolean>(initialPrefs.muted);
   const [compressorEnabled, setCompressorEnabled] = useState<boolean>(
@@ -118,9 +129,6 @@ export function App() {
   const drawerOpenRef = useRef(false);
   drawerOpenRef.current = drawerOpen;
   const drawerLeaveTimerRef = useRef<number | null>(null);
-
-  const playbackClockRef = useRef({ currentTime: 0, duration: 0 });
-  playbackClockRef.current = { currentTime, duration };
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const contextMenuOpenRef = useRef(false);
@@ -147,6 +155,9 @@ export function App() {
   const [mpvAvailable, setMpvAvailable] = useState<boolean>(false);
   const mpvAvailableRef = useRef<boolean>(false);
   mpvAvailableRef.current = mpvAvailable;
+  const mpvSessionActiveRef = useRef<boolean>(false);
+  const mpvListenerUnlistenRef = useRef<(() => void) | null>(null);
+  const mpvListenerPromiseRef = useRef<Promise<void> | null>(null);
   const [mpvFallbackIds, setMpvFallbackIds] = useState<Set<string>>(() => new Set());
 
   const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('orbital');
@@ -155,12 +166,14 @@ export function App() {
   const [visualizerTitleVisible, setVisualizerTitleVisible] = useState<boolean>(true);
 
   const currentItem = playlist[currentIndex] ?? null;
+  const currentItemRef = useRef<MediaItem | null>(null);
+  currentItemRef.current = currentItem;
   const hasSource = currentItem !== null;
   const hasVideo = currentItem !== null && !currentItem.isAudio;
   const isMpvMode = Boolean(
     currentItem &&
       (shouldUseMpvForMedia(mpvAvailable, currentItem) ||
-        (mpvAvailable && currentItem.path && mpvFallbackIds.has(currentItem.id))),
+        (mpvAvailable && !currentItem.isAudio && currentItem.path && mpvFallbackIds.has(currentItem.id))),
   );
   const isMpvModeRef = useRef<boolean>(false);
   isMpvModeRef.current = isMpvMode;
@@ -177,6 +190,8 @@ export function App() {
   const isInitialPersistRef = useRef(true);
   const dirtyPersistRef = useRef(false);
 
+  const persistedHistoryDep = isDesktopTauri ? history : null;
+
   useEffect(() => {
     if (isInitialPersistRef.current) {
       isInitialPersistRef.current = false;
@@ -188,7 +203,7 @@ export function App() {
       dirtyPersistRef.current = false;
     }, PERSIST_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [volume, muted, compressorEnabled, isDesktopTauri, ...(isDesktopTauri ? [history] : [])]);
+  }, [volume, muted, compressorEnabled, isDesktopTauri, persistedHistoryDep]);
 
   useEffect(() => {
     const flush = () => {
@@ -203,34 +218,21 @@ export function App() {
     };
   }, [isDesktopTauri]);
 
-  // Unlock/resume Web Audio & pre-warm AudioWorklet synchronously on user gesture
-  useEffect(() => {
-    const cleanup = () => {
-      window.removeEventListener('pointerdown', unlock, { capture: true });
-      window.removeEventListener('keydown', unlock, { capture: true });
-    };
-    const unlock = () => {
-      audioGraphRef.current?.unlock();
-      if (audioGraphRef.current?.getState() === 'running') {
-        cleanup();
-      }
-    };
-    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
-    window.addEventListener('keydown', unlock, { capture: true, passive: true });
-    return cleanup;
-  }, []);
-
-  // Pre-warm 3D visualizer bundle on idle so first audio playback opens instantaneously
+  // Pre-warm lightweight UI overlays on idle; Three.js visualizer loads strictly when audio opens
   useEffect(() => {
     const win = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
+    const warmup = () => {
+      preloadPlayerOverlays();
+      preloadContextMenu();
+    };
     if (typeof win.requestIdleCallback === 'function') {
-      const idleId = win.requestIdleCallback(() => preloadAudioVisualizer(), { timeout: 1200 });
+      const idleId = win.requestIdleCallback(warmup, { timeout: 1200 });
       return () => win.cancelIdleCallback?.(idleId);
     }
-    const timer = window.setTimeout(() => preloadAudioVisualizer(), 350);
+    const timer = window.setTimeout(warmup, 350);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -302,9 +304,9 @@ export function App() {
     document.title = `${currentItem.title} ${pos}— Velox Player`;
   }, [currentItem, currentIndex, playlist.length]);
 
-  // Granular media sync effects (avoid resetting mpv af filter or other properties on volume change)
+  // Granular media sync effects (avoid waking Rust during idle/audio or resetting af filter)
   useEffect(() => {
-    if (isMpvMode) {
+    if (isMpvMode && mpvSessionActiveRef.current) {
       void mpvApi.setVolume(volume, muted);
     } else if (videoRef.current) {
       videoRef.current.volume = volume;
@@ -313,7 +315,7 @@ export function App() {
   }, [isMpvMode, volume, muted]);
 
   useEffect(() => {
-    if (isMpvMode) {
+    if (isMpvMode && mpvSessionActiveRef.current) {
       void mpvApi.setSpeed(speed);
     } else if (videoRef.current) {
       videoRef.current.playbackRate = speed;
@@ -321,7 +323,7 @@ export function App() {
   }, [isMpvMode, speed]);
 
   useEffect(() => {
-    if (isMpvMode) {
+    if (isMpvMode && mpvSessionActiveRef.current) {
       void mpvApi.setLoop(looping);
     } else if (videoRef.current) {
       videoRef.current.loop = looping;
@@ -330,38 +332,117 @@ export function App() {
 
   useEffect(() => {
     if (isMpvMode) {
-      void mpvApi.setCompressor(compressorEnabled);
-    } else {
-      audioGraphRef.current?.setEnabled(compressorEnabled);
+      if (mpvSessionActiveRef.current) {
+        void mpvApi.setCompressor(compressorEnabled);
+      }
+      return;
     }
+    const item = currentItemRef.current;
+    const el = videoRef.current;
+    if (
+      item &&
+      el &&
+      shouldAttachHtmlAudioGraph(item, compressorEnabled) &&
+      !audioGraphRef.current?.isAttached()
+    ) {
+      audioGraphRef.current?.unlock();
+      void audioGraphRef.current?.attach(el).then(() => {
+        audioGraphRef.current?.resume();
+      });
+    }
+    audioGraphRef.current?.setEnabled(compressorEnabled);
   }, [isMpvMode, compressorEnabled]);
 
-  // Load new item into libmpv (desktop video / fallback codecs) or HTML5 + Web Audio (audio & web/mobile)
+  const ensureMpvStateListener = useCallback(async () => {
+    if (mpvListenerUnlistenRef.current) return;
+    if (mpvListenerPromiseRef.current) {
+      return mpvListenerPromiseRef.current;
+    }
+    mpvListenerPromiseRef.current = listenMpvState((s) => {
+      if (!isMpvModeRef.current) return;
+      playbackClockRef.current?.set(s.currentTime, s.duration);
+      setIsPlaying(s.isPlaying);
+      if (s.eofReached) {
+        setIsPlaying(false);
+        const nextIdx = getNextPlaylistIndexOnEnd(
+          playbackRefs.current.currentIndex,
+          playbackRefs.current.playlistLength,
+          playbackRefs.current.looping,
+        );
+        if (nextIdx !== null) {
+          playbackRefs.current.onAdvanceNext(nextIdx);
+        }
+      }
+    })
+      .then((unlisten) => {
+        mpvListenerUnlistenRef.current = unlisten;
+      })
+      .finally(() => {
+        mpvListenerPromiseRef.current = null;
+      });
+    return mpvListenerPromiseRef.current;
+  }, []);
+
+  // Load new item into libmpv (desktop video only, strictly lazy) or HTML5 + JS (all audio & web video)
   useEffect(() => {
     if (!currentItem) return;
 
     const el = videoRef.current;
 
     if (isMpvMode && currentItem.path) {
+      let cancelled = false;
       if (el) {
         el.pause();
         el.removeAttribute('src');
         el.load();
       }
       audioGraphRef.current?.reset();
-      void mpvApi.load(currentItem.path, !currentItem.isAudio);
-      return;
+      audioGraphRef.current?.suspend();
+
+      void (async () => {
+        await ensureMpvStateListener();
+        if (cancelled) return;
+        mpvSessionActiveRef.current = true;
+        await mpvApi.load(currentItem.path!, !currentItem.isAudio);
+        if (cancelled) return;
+        void mpvApi.setVolume(latestStateRef.current.volume, latestStateRef.current.muted);
+        void mpvApi.setSpeed(speed);
+        void mpvApi.setLoop(looping);
+        void mpvApi.setCompressor(latestStateRef.current.compressorEnabled);
+      })().catch(() => {
+        if (!cancelled) {
+          mpvSessionActiveRef.current = false;
+          showOsd('Error de reproducción');
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
-    if (mpvAvailableRef.current) {
+    // Switching from desktop video to audio/web: shut down & release libmpv completely.
+    // When already in audio/idle mode, emit zero IPC calls to Rust.
+    if (shouldShutdownMpv(mpvSessionActiveRef.current, false)) {
+      mpvSessionActiveRef.current = false;
       void mpvApi.stop();
       document.documentElement.classList.remove('velox-mpv-video');
     }
 
     if (!el) return;
 
-    audioGraphRef.current?.unlock();
-    audioGraphRef.current?.reset();
+    const useAudioGraph = shouldAttachHtmlAudioGraph(
+      currentItem,
+      latestStateRef.current.compressorEnabled,
+    );
+    const alreadyAttached = Boolean(audioGraphRef.current?.isAttached());
+    if (useAudioGraph) {
+      audioGraphRef.current?.unlock();
+      audioGraphRef.current?.reset();
+    } else if (alreadyAttached) {
+      audioGraphRef.current?.reset();
+      audioGraphRef.current?.setEnabled(false);
+    }
+
     el.src = currentItem.url;
     el.volume = latestStateRef.current.volume;
     el.muted = latestStateRef.current.muted;
@@ -369,9 +450,13 @@ export function App() {
     el.loop = looping;
     el.load();
 
-    void audioGraphRef.current?.attach(el).then(() => {
+    if (useAudioGraph) {
+      void audioGraphRef.current?.attach(el).then(() => {
+        audioGraphRef.current?.resume();
+      });
+    } else if (alreadyAttached) {
       audioGraphRef.current?.resume();
-    });
+    }
 
     const playPromise = el.play();
     if (playPromise && typeof playPromise.catch === 'function') {
@@ -411,10 +496,9 @@ export function App() {
       });
 
       const first = items[0];
+      playbackClockRef.current?.reset();
       setPlaylist(items);
       setCurrentIndex(0);
-      setCurrentTime(0);
-      setDuration(0);
       setHistory((prev) =>
         recordHistoryEntry(prev, {
           id: first.id,
@@ -430,7 +514,6 @@ export function App() {
   );
 
   const openFilePicker = useCallback(async () => {
-    audioGraphRef.current?.unlock();
     if (isTauri()) {
       const paths = await openNativeMediaDialog();
       if (paths && paths.length > 0) {
@@ -461,16 +544,17 @@ export function App() {
       el.load();
     }
     audioGraphRef.current?.reset();
-    if (mpvAvailableRef.current) {
+    audioGraphRef.current?.suspend();
+    if (shouldShutdownMpv(mpvSessionActiveRef.current, false)) {
+      mpvSessionActiveRef.current = false;
       void mpvApi.stop();
     }
 
+    playbackClockRef.current?.set(idle.currentTime, idle.duration);
     setMpvFallbackIds(new Set());
     setPlaylist([]);
     setCurrentIndex(idle.currentIndex);
     setIsPlaying(idle.isPlaying);
-    setCurrentTime(idle.currentTime);
-    setDuration(idle.duration);
     setDrawerOpen(idle.drawerOpen);
     setFullscreen(idle.fullscreen);
     setOsdVisible(idle.osdVisible);
@@ -491,9 +575,8 @@ export function App() {
   playbackRefs.current.currentIndex = currentIndex;
   playbackRefs.current.playlistLength = playlist.length;
   playbackRefs.current.onAdvanceNext = (idx: number) => {
+    playbackClockRef.current?.reset();
     setCurrentIndex(idx);
-    setCurrentTime(0);
-    setDuration(0);
     const nextItem = playlist[idx];
     if (nextItem) {
       setHistory((prev) =>
@@ -528,27 +611,6 @@ export function App() {
       mpvAvailableRef.current = mpvOk;
       setMpvAvailable(mpvOk);
 
-      if (mpvOk) {
-        const unlistenMpv = await listenMpvState((s) => {
-          if (!isMpvModeRef.current) return;
-          setCurrentTime(s.currentTime);
-          setDuration(s.duration);
-          setIsPlaying(s.isPlaying);
-          if (s.eofReached) {
-            setIsPlaying(false);
-            const nextIdx = getNextPlaylistIndexOnEnd(
-              playbackRefs.current.currentIndex,
-              playbackRefs.current.playlistLength,
-              playbackRefs.current.looping,
-            );
-            if (nextIdx !== null) {
-              playbackRefs.current.onAdvanceNext(nextIdx);
-            }
-          }
-        });
-        unlisteners.push(unlistenMpv);
-      }
-
       const pending = await takePendingFiles();
       if (!disposed && pending.length > 0) {
         loadPaths(pending);
@@ -569,6 +631,10 @@ export function App() {
       disposed = true;
       for (const unlisten of unlisteners) {
         unlisten();
+      }
+      if (mpvListenerUnlistenRef.current) {
+        mpvListenerUnlistenRef.current();
+        mpvListenerUnlistenRef.current = null;
       }
     };
   }, [loadPaths, resetPlayer]);
@@ -607,10 +673,9 @@ export function App() {
         : 0;
       const first = items[targetIdx];
 
+      playbackClockRef.current?.reset();
       setPlaylist(items);
       setCurrentIndex(targetIdx);
-      setCurrentTime(0);
-      setDuration(0);
       setHistory((prev) =>
         recordHistoryEntry(prev, {
           id: first.id,
@@ -629,9 +694,8 @@ export function App() {
     (idx: number) => {
       const item = playlist[idx];
       if (!item) return;
+      playbackClockRef.current?.reset();
       setCurrentIndex(idx);
-      setCurrentTime(0);
-      setDuration(0);
       setHistory((prev) =>
         recordHistoryEntry(prev, {
           id: item.id,
@@ -657,10 +721,9 @@ export function App() {
 
       const cached = sessionFilesRef.current.get(entry.id);
       if (cached) {
+        playbackClockRef.current?.reset();
         setPlaylist([cached]);
         setCurrentIndex(0);
-        setCurrentTime(0);
-        setDuration(0);
         setHistory((prev) =>
           recordHistoryEntry(prev, {
             id: cached.id,
@@ -875,7 +938,6 @@ export function App() {
 
   const actionStateRef = useRef({
     currentIndex,
-    duration,
     fullscreen,
     hasSource,
     hasVideo,
@@ -886,7 +948,6 @@ export function App() {
   });
   actionStateRef.current = {
     currentIndex,
-    duration,
     fullscreen,
     hasSource,
     hasVideo,
@@ -922,7 +983,10 @@ export function App() {
       const el = videoRef.current;
       const snap = actionStateRef.current;
 
-      if (!snap.isMpvMode) {
+      if (
+        !snap.isMpvMode &&
+        shouldAttachHtmlAudioGraph(currentItemRef.current, latestStateRef.current.compressorEnabled)
+      ) {
         audioGraphRef.current?.unlock();
       }
 
@@ -954,11 +1018,13 @@ export function App() {
         }
         case 'SeekRelative': {
           if (!snap.hasSource) return;
-          const { currentTime: nowTime, duration: nowDuration } = playbackClockRef.current;
+          const clock = playbackClockRef.current!;
+          const nowTime = clock.getCurrentTime();
+          const nowDuration = clock.getDuration();
           if (snap.isMpvMode) {
             const target = Math.max(0, Math.min(nowDuration || Infinity, nowTime + action.delta));
             void mpvApi.seek(action.delta, true);
-            setCurrentTime(target);
+            clock.setCurrentTime(target);
             const sign = action.delta >= 0 ? '+' : '';
             showOsd(`${sign}${Math.round(action.delta)}s  (${formatDuration(target)})`);
             break;
@@ -967,19 +1033,20 @@ export function App() {
           const dur = Number.isFinite(el.duration) ? el.duration : nowDuration;
           const target = Math.max(0, Math.min(dur || Infinity, el.currentTime + action.delta));
           el.currentTime = target;
-          setCurrentTime(target);
+          clock.setCurrentTime(target);
           const sign = action.delta >= 0 ? '+' : '';
           showOsd(`${sign}${Math.round(action.delta)}s  (${formatDuration(target)})`);
           break;
         }
         case 'SeekPercent': {
           if (!snap.hasSource) return;
-          const { duration: nowDuration } = playbackClockRef.current;
+          const clock = playbackClockRef.current!;
+          const nowDuration = clock.getDuration();
           if (snap.isMpvMode) {
             if (nowDuration > 0) {
               const target = nowDuration * (action.percent / 100);
               void mpvApi.seek(target, false);
-              setCurrentTime(target);
+              clock.setCurrentTime(target);
               showOsd(`${action.percent}%  (${formatDuration(target)})`);
             }
             break;
@@ -989,7 +1056,7 @@ export function App() {
           if (dur > 0) {
             const target = dur * (action.percent / 100);
             el.currentTime = target;
-            setCurrentTime(target);
+            clock.setCurrentTime(target);
             showOsd(`${action.percent}%  (${formatDuration(target)})`);
           }
           break;
@@ -1008,10 +1075,11 @@ export function App() {
             setIsPlaying(false);
           }
           const step = action.forward ? 1 / 30 : -1 / 30;
-          const dur = Number.isFinite(el.duration) ? el.duration : snap.duration;
+          const clock = playbackClockRef.current!;
+          const dur = Number.isFinite(el.duration) ? el.duration : clock.getDuration();
           const target = Math.max(0, Math.min(dur || Infinity, el.currentTime + step));
           el.currentTime = target;
-          setCurrentTime(target);
+          clock.setCurrentTime(target);
           showOsd(action.forward ? 'Cuadro +1' : 'Cuadro -1');
           break;
         }
@@ -1144,12 +1212,13 @@ export function App() {
 
   const handleSeekRatio = useCallback(
     (ratio: number) => {
-      const nowDuration = playbackClockRef.current.duration;
+      const clock = playbackClockRef.current!;
+      const nowDuration = clock.getDuration();
       if (isMpvMode) {
         if (nowDuration > 0) {
           const t = nowDuration * ratio;
           void mpvApi.seek(t, false);
-          setCurrentTime(t);
+          clock.setCurrentTime(t);
         }
         return;
       }
@@ -1159,22 +1228,22 @@ export function App() {
       if (dur > 0) {
         const t = dur * ratio;
         el.currentTime = t;
-        setCurrentTime(t);
+        clock.setCurrentTime(t);
       }
     },
     [isMpvMode],
   );
 
   const volumeAtClientX = useCallback(
-    (clientX: number) => {
-      const rect = volBarRef.current?.getBoundingClientRect();
+    (clientX: number, cachedRect?: DOMRect | null) => {
+      const rect = cachedRect ?? volBarRef.current?.getBoundingClientRect();
       if (!rect) return;
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
       setVolume(ratio);
-      if (muted && ratio > 0) setMuted(false);
+      if (actionStateRef.current.muted && ratio > 0) setMuted(false);
       showOsd(`Volumen ${Math.round(ratio * 100)}%`);
     },
-    [muted, showOsd],
+    [showOsd],
   );
 
   // Left-edge drawer hover tracking (mouse-only; touch/mobile uses explicit History button)
@@ -1233,7 +1302,6 @@ export function App() {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
-    audioGraphRef.current?.unlock();
 
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
       loadFiles(e.dataTransfer.files);
@@ -1314,7 +1382,7 @@ export function App() {
       }}
       onDragOver={(e) => {
         e.preventDefault();
-        setIsDragOver(true);
+        if (!isDragOver) setIsDragOver(true);
       }}
       onDragLeave={(e) => {
         if (e.currentTarget === e.target) setIsDragOver(false);
@@ -1334,7 +1402,6 @@ export function App() {
         accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.m4v,.flac,.opus,.alac,.m4a"
         className="hidden"
         onChange={(e) => {
-          audioGraphRef.current?.unlock();
           const files = e.currentTarget.files;
           if (files && files.length > 0) {
             loadFiles(files);
@@ -1370,17 +1437,31 @@ export function App() {
         onLoadedMetadata={(e) => {
           if (isMpvModeRef.current) return;
           const el = e.currentTarget;
-          setDuration(Number.isFinite(el.duration) ? el.duration : 0);
+          playbackClockRef.current?.setDuration(Number.isFinite(el.duration) ? el.duration : 0);
         }}
         onTimeUpdate={(e) => {
           if (isMpvModeRef.current) return;
-          setCurrentTime(e.currentTarget.currentTime);
+          playbackClockRef.current?.setCurrentTime(e.currentTarget.currentTime);
         }}
         onPlay={() => {
-          if (!isMpvModeRef.current) setIsPlaying(true);
+          if (!isMpvModeRef.current) {
+            if (
+              audioGraphRef.current?.isAttached() ||
+              shouldAttachHtmlAudioGraph(
+                currentItemRef.current,
+                latestStateRef.current.compressorEnabled,
+              )
+            ) {
+              audioGraphRef.current?.resume();
+            }
+            setIsPlaying(true);
+          }
         }}
         onPause={() => {
-          if (!isMpvModeRef.current) setIsPlaying(false);
+          if (!isMpvModeRef.current) {
+            audioGraphRef.current?.scheduleIdleSuspend();
+            setIsPlaying(false);
+          }
         }}
         onEnded={() => {
           if (isMpvModeRef.current) return;
@@ -1392,7 +1473,7 @@ export function App() {
         }}
         onError={() => {
           if (isMpvModeRef.current || !currentItem) return;
-          if (mpvAvailableRef.current && currentItem.path && !mpvFallbackIds.has(currentItem.id)) {
+          if (shouldAllowMpvFallbackOnError(mpvAvailableRef.current, currentItem, mpvFallbackIds)) {
             setMpvFallbackIds((prev) => {
               const next = new Set(prev);
               next.add(currentItem.id);
@@ -1400,7 +1481,11 @@ export function App() {
             });
             return;
           }
-          showOsd('Error de reproducción');
+          showOsd(
+            currentItem.isAudio
+              ? 'Formato de audio no compatible con el motor web'
+              : 'Error de reproducción',
+          );
         }}
         className={!isMpvMode && hasVideo ? 'size-full object-contain bg-canvas block' : 'hidden'}
       />
@@ -1478,7 +1563,7 @@ export function App() {
               ? `Mostrar historial (${history.length})`
               : 'Mostrar historial'
           }
-          className={`fixed top-[max(0.875rem,env(safe-area-inset-top))] right-3.5 z-20 inline-flex items-center gap-1.5 min-h-10 px-3 rounded-xl bg-surface/92 backdrop-blur-md border border-border-strong text-caption font-medium text-ink-primary hover:text-white hover:bg-panel active:scale-[0.98] shadow-lg transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+          className={`fixed top-[max(0.875rem,env(safe-area-inset-top))] right-3.5 z-20 inline-flex items-center gap-1.5 min-h-10 px-3 rounded-xl bg-surface/96 border border-border-strong text-caption font-medium text-ink-primary hover:text-white hover:bg-panel active:scale-[0.98] shadow-lg transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
             showControls || !hasSource || !hasVideo ? 'opacity-100' : 'opacity-55'
           }`}
         >
@@ -1506,14 +1591,14 @@ export function App() {
           aria-hidden="true"
           onClick={() => setDrawerOpen(false)}
           className={`fixed inset-0 z-25 ${
-            showHistoryButton ? 'bg-black/45 backdrop-blur-[1px]' : 'bg-transparent'
+            showHistoryButton ? 'bg-black/55' : 'bg-transparent'
           }`}
         />
       )}
 
       {/* Left-Edge Recent Files History Drawer */}
       {drawerOpen && (
-        <HistoryDrawer
+        <LazyHistoryDrawer
           history={history}
           currentItemId={currentItem?.id ?? null}
           selectedIds={selectedHistoryIds}
@@ -1540,7 +1625,7 @@ export function App() {
 
       {/* Custom Context Menu */}
       {contextMenu && (
-        <ContextMenu
+        <LazyContextMenu
           menu={contextMenu}
           isPlaying={isPlaying}
           selectedCount={selectedCount}
@@ -1582,7 +1667,7 @@ export function App() {
 
       {/* FFmpeg Conversion Progress Panel */}
       {conversionState && (
-        <ConversionPanel
+        <LazyConversionPanel
           state={conversionState}
           onCancel={() => conversionCtrlRef.current?.cancel()}
           onDismiss={() => setConversionState(null)}
@@ -1603,11 +1688,10 @@ export function App() {
       )}
 
       {hasSource && (
-        <PlayerControlBar
+        <LazyPlayerControlBar
           hasVideo={hasVideo}
           isPlaying={isPlaying}
-          currentTime={currentTime}
-          duration={duration}
+          playbackClock={playbackClockRef.current!}
           volume={volume}
           muted={muted}
           compressorEnabled={compressorEnabled}
@@ -1629,14 +1713,16 @@ export function App() {
         />
       )}
 
-      <ConfirmDialog
-        open={Boolean(confirmDialogCopy)}
-        title={confirmDialogCopy?.title ?? ''}
-        description={confirmDialogCopy?.description ?? ''}
-        confirmLabel={confirmDialogCopy?.confirmLabel ?? 'Eliminar'}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => setPendingDelete(null)}
-      />
+      {confirmDialogCopy && (
+        <LazyConfirmDialog
+          open={true}
+          title={confirmDialogCopy.title}
+          description={confirmDialogCopy.description}
+          confirmLabel={confirmDialogCopy.confirmLabel}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </div>
   );
 }

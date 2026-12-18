@@ -35,6 +35,14 @@ export const CONVERSION_FORMATS: readonly ConversionFormatOption[] = [
   { id: 'avi', label: 'AVI', extension: 'avi', mimeType: 'video/x-msvideo', kind: 'video' },
 ] as const;
 
+const FORMAT_BY_ID: ReadonlyMap<ConversionFormatId, ConversionFormatOption> = new Map(
+  CONVERSION_FORMATS.map((fmt) => [fmt.id, fmt]),
+);
+
+const AUDIO_CONVERSION_FORMATS: readonly ConversionFormatOption[] = CONVERSION_FORMATS.filter(
+  (fmt) => fmt.kind === 'audio',
+);
+
 export interface ConvertSourceRef {
   id: string;
   title: string;
@@ -51,7 +59,7 @@ export interface ResolvedContextTarget {
 }
 
 export function getFormatOption(id: ConversionFormatId): ConversionFormatOption {
-  const found = CONVERSION_FORMATS.find((f) => f.id === id);
+  const found = FORMAT_BY_ID.get(id);
   if (!found) {
     throw new Error(`Unsupported conversion format: ${id}`);
   }
@@ -67,8 +75,16 @@ export interface ConversionFormatGroup {
 export function groupConversionFormats(
   formats: readonly ConversionFormatOption[],
 ): ConversionFormatGroup[] {
-  const audioFormats = formats.filter((f) => f.kind === 'audio');
-  const videoFormats = formats.filter((f) => f.kind === 'video');
+  const audioFormats: ConversionFormatOption[] = [];
+  const videoFormats: ConversionFormatOption[] = [];
+  for (let i = 0; i < formats.length; i++) {
+    const f = formats[i];
+    if (f.kind === 'audio') {
+      audioFormats.push(f);
+    } else {
+      videoFormats.push(f);
+    }
+  }
   const groups: ConversionFormatGroup[] = [];
   if (audioFormats.length > 0) {
     groups.push({ kind: 'audio', title: 'Audio', formats: audioFormats });
@@ -119,10 +135,7 @@ export function getAvailableFormatsForItems(
     return [];
   }
   const hasVideo = items.some((item) => !item.isAudio);
-  if (hasVideo) {
-    return [...CONVERSION_FORMATS];
-  }
-  return CONVERSION_FORMATS.filter((fmt) => fmt.kind === 'audio');
+  return hasVideo ? [...CONVERSION_FORMATS] : [...AUDIO_CONVERSION_FORMATS];
 }
 
 export interface ResolveContextTargetInput {

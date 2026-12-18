@@ -1,22 +1,22 @@
 import type { TargetedKeyboardEvent, TargetedPointerEvent } from 'preact';
 import { useRef } from 'preact/hooks';
+import { PlaybackClock, usePlaybackClock } from '../playbackClock';
 import { formatDuration } from '../shortcuts';
 
 interface SeekBarProps {
-  currentTime: number;
-  duration: number;
+  clock: PlaybackClock;
   dragging: boolean;
   onDragChange: (dragging: boolean) => void;
   onSeekRatio: (ratio: number) => void;
 }
 
 export function SeekBar({
-  currentTime,
-  duration,
+  clock,
   dragging,
   onDragChange,
   onSeekRatio,
 }: SeekBarProps) {
+  const { currentTime, duration } = usePlaybackClock(clock);
   const barRef = useRef<HTMLDivElement | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
@@ -89,8 +89,9 @@ export function SeekBar({
     }
   };
 
-  const progressPct =
-    duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const progressRatio =
+    duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+  const progressPct = progressRatio * 100;
 
   return (
     <div
@@ -127,15 +128,19 @@ export function SeekBar({
 
       <div className="relative w-full h-1 group-hover:h-1.5 rounded-full bg-white/15">
         <div
-          className="h-full rounded-full bg-sky-400"
-          style={{ width: `${progressPct}%` }}
+          className="h-full w-full origin-left rounded-full bg-sky-400"
+          style={{ transform: `scaleX(${progressRatio})` }}
         />
         <div
-          className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-3 rounded-full bg-white shadow-md transition-transform duration-75 ${
-            dragging ? 'scale-125' : 'scale-75 opacity-85 group-hover:scale-100 group-hover:opacity-100'
-          }`}
-          style={{ left: `${progressPct}%` }}
-        />
+          className="pointer-events-none absolute inset-0"
+          style={{ transform: `translate3d(${progressPct}%, 0, 0)` }}
+        >
+          <div
+            className={`absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 size-3 rounded-full bg-white shadow-md transition-transform duration-75 ${
+              dragging ? 'scale-125' : 'scale-75 opacity-85 group-hover:scale-100 group-hover:opacity-100'
+            }`}
+          />
+        </div>
       </div>
     </div>
   );
