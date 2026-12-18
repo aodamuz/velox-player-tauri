@@ -1,5 +1,6 @@
 import type { TargetedPointerEvent } from 'preact';
 import { ChevronRightIcon, MusicNoteIcon } from '../Icons';
+import { pure } from '../pure';
 import {
   PaletteId,
   SENSITIVITY_OPTIONS,
@@ -26,7 +27,7 @@ interface VisualizerSubmenuProps {
 
 const PALETTE_IDS: PaletteId[] = ['cobalt', 'amber', 'spectral', 'emerald', 'crimson', 'platinum'];
 
-export function VisualizerSubmenu({
+function VisualizerSubmenuInner({
   open,
   mode,
   palette,
@@ -146,3 +147,5 @@ export function VisualizerSubmenu({
     </div>
   );
 }
+
+export const VisualizerSubmenu = pure(VisualizerSubmenuInner);

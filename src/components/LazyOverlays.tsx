@@ -1,13 +1,14 @@
 import type { ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import type { ConfirmDialogProps } from './ConfirmDialog';
-import type { ContextMenuProps } from './ContextMenu';
+import type { ConfirmDialogProps } from './feedback/ConfirmDialog';
+import type { ContextMenuProps } from './context-menu/ContextMenu';
+import { pure } from './pure';
 
-type PlayerControlBarModule = typeof import('./PlayerControlBar');
+type PlayerControlBarModule = typeof import('./player/PlayerControlBar');
 type HistoryDrawerModule = typeof import('./HistoryDrawer');
-type ConversionPanelModule = typeof import('./ConversionPanel');
-type ConversionDialogModule = typeof import('./ConversionDialog');
-type VideoEnginePromptModule = typeof import('./VideoEnginePrompt');
+type ConversionPanelModule = typeof import('./conversion/ConversionPanel');
+type ConversionDialogModule = typeof import('./conversion/ConversionDialog');
+type VideoEnginePromptModule = typeof import('./player/VideoEnginePrompt');
 
 function createLazyWrapper<P extends object>(
   loader: () => Promise<ComponentType<P>>,
@@ -34,7 +35,7 @@ function createLazyWrapper<P extends object>(
     return pending;
   };
 
-  const Component: ComponentType<P> = (props: P) => {
+  const Component: ComponentType<P> = pure((props: P) => {
     const [Loaded, setLoaded] = useState<ComponentType<P> | null>(() => cached);
 
     useEffect(() => {
@@ -51,7 +52,7 @@ function createLazyWrapper<P extends object>(
     }, [Loaded]);
 
     return Loaded ? <Loaded {...props} /> : null;
-  };
+  });
 
   return {
     Component,
@@ -63,32 +64,34 @@ function createLazyWrapper<P extends object>(
   };
 }
 
-type PlayerControlBarProps = Parameters<PlayerControlBarModule['PlayerControlBar']>[0];
-type HistoryDrawerProps = Parameters<HistoryDrawerModule['HistoryDrawer']>[0];
-type ConversionPanelProps = Parameters<ConversionPanelModule['ConversionPanel']>[0];
-type ConversionDialogProps = Parameters<ConversionDialogModule['ConversionDialog']>[0];
-type VideoEnginePromptProps = Parameters<VideoEnginePromptModule['VideoEnginePrompt']>[0];
+type PropsOf<T> = T extends ComponentType<infer P> ? P : never;
+
+type PlayerControlBarProps = PropsOf<PlayerControlBarModule['PlayerControlBar']>;
+type HistoryDrawerProps = PropsOf<HistoryDrawerModule['HistoryDrawer']>;
+type ConversionPanelProps = PropsOf<ConversionPanelModule['ConversionPanel']>;
+type ConversionDialogProps = PropsOf<ConversionDialogModule['ConversionDialog']>;
+type VideoEnginePromptProps = PropsOf<VideoEnginePromptModule['VideoEnginePrompt']>;
 
 const lazyControlBar = createLazyWrapper<PlayerControlBarProps>(() =>
-  import('./PlayerControlBar').then((m) => m.PlayerControlBar),
+  import('./player/PlayerControlBar').then((m) => m.PlayerControlBar),
 );
 const lazyHistoryDrawer = createLazyWrapper<HistoryDrawerProps>(() =>
   import('./HistoryDrawer').then((m) => m.HistoryDrawer),
 );
 const lazyContextMenu = createLazyWrapper<ContextMenuProps>(() =>
-  import('./ContextMenu').then((m) => m.ContextMenu),
+  import('./context-menu/ContextMenu').then((m) => m.ContextMenu),
 );
 const lazyConversionPanel = createLazyWrapper<ConversionPanelProps>(() =>
-  import('./ConversionPanel').then((m) => m.ConversionPanel),
+  import('./conversion/ConversionPanel').then((m) => m.ConversionPanel),
 );
 const lazyConversionDialog = createLazyWrapper<ConversionDialogProps>(() =>
-  import('./ConversionDialog').then((m) => m.ConversionDialog),
+  import('./conversion/ConversionDialog').then((m) => m.ConversionDialog),
 );
 const lazyConfirmDialog = createLazyWrapper<ConfirmDialogProps>(() =>
-  import('./ConfirmDialog').then((m) => m.ConfirmDialog),
+  import('./feedback/ConfirmDialog').then((m) => m.ConfirmDialog),
 );
 const lazyVideoEnginePrompt = createLazyWrapper<VideoEnginePromptProps>(() =>
-  import('./VideoEnginePrompt').then((m) => m.VideoEnginePrompt),
+  import('./player/VideoEnginePrompt').then((m) => m.VideoEnginePrompt),
 );
 
 export const LazyPlayerControlBar = lazyControlBar.Component;

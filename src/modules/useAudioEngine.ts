@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useCallback, useEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { VeloxAudioGraph } from '../audioCompressor';
 import type { PlaybackClock } from '../playbackClock';
@@ -170,7 +170,7 @@ export function useAudioEngine({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, currentItem?.id]);
 
-  const stop = () => {
+  const stop = useCallback(() => {
     const el = mediaRef.current;
     if (el) {
       el.pause();
@@ -179,15 +179,15 @@ export function useAudioEngine({
     }
     audioGraphRef.current?.reset();
     audioGraphRef.current?.suspend();
-  };
+  }, [mediaRef]);
 
-  const unlockIfNeeded = () => {
+  const unlockIfNeeded = useCallback(() => {
     if (shouldAttachHtmlAudioGraph(latestRef.current.currentItem, latestRef.current.compressorEnabled)) {
       audioGraphRef.current?.unlock();
     }
-  };
+  }, []);
 
-  const handlePlayEvent = () => {
+  const handlePlayEvent = useCallback(() => {
     if (
       audioGraphRef.current?.isAttached() ||
       shouldAttachHtmlAudioGraph(latestRef.current.currentItem, latestRef.current.compressorEnabled)
@@ -195,20 +195,26 @@ export function useAudioEngine({
       audioGraphRef.current?.resume();
     }
     onPlayingChange(true);
-  };
+  }, [onPlayingChange]);
 
-  const handlePauseEvent = () => {
+  const handlePauseEvent = useCallback(() => {
     audioGraphRef.current?.scheduleIdleSuspend();
     onPlayingChange(false);
-  };
+  }, [onPlayingChange]);
 
-  const handleLoadedMetadata = (duration: number) => {
-    playbackClockRef.current?.setDuration(Number.isFinite(duration) ? duration : 0);
-  };
+  const handleLoadedMetadata = useCallback(
+    (duration: number) => {
+      playbackClockRef.current?.setDuration(Number.isFinite(duration) ? duration : 0);
+    },
+    [playbackClockRef],
+  );
 
-  const handleTimeUpdate = (currentTime: number) => {
-    playbackClockRef.current?.setCurrentTime(currentTime);
-  };
+  const handleTimeUpdate = useCallback(
+    (currentTime: number) => {
+      playbackClockRef.current?.setCurrentTime(currentTime);
+    },
+    [playbackClockRef],
+  );
 
   return {
     audioGraphRef,

@@ -1,7 +1,7 @@
 {
   "skills": {
     "ffmpeg": {
-      "commit": "a842a7e542035a9a998b6d81b37ece91ee744680",
+      "commit": "5e3ec888b1524aa506045ba76c58f185597fb5d9",
       "computedHash": "8eb6151a44cc631404ab9c718bbc8552f6422b3ea44292cf47fc5d04c770014f",
       "installMode": "copy",
       "skillPath": ".claude/skills/ffmpeg/SKILL.md",
@@ -22,6 +22,14 @@
       "installMode": "copy",
       "skillPath": "skills/frontend-design/SKILL.md",
       "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "gsap-core": {
+      "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
+      "computedHash": "dfc8ba849fa8b81c8cc60964ee2a5fa8db4b2a2611801cf549a5b267b8284fa5",
+      "installMode": "copy",
+      "skillPath": "skills/gsap-core/SKILL.md",
+      "source": "greensock/gsap-skills",
       "sourceType": "github"
     },
     "modern-web-guidance": {
@@ -48,20 +56,20 @@
       "source": "nodnarbnitram/claude-code-extensions",
       "sourceType": "github"
     },
+    "threejs-fundamentals": {
+      "commit": "0e181866f095b5f06d005133876e926515390d95",
+      "computedHash": "268a79c9d3f35bd7deffc65293f4bd1bcc141b496c69b0f67e9886fc28def4b2",
+      "installMode": "copy",
+      "skillPath": "skills/threejs-fundamentals/SKILL.md",
+      "source": "CloudAI-X/threejs-skills",
+      "sourceType": "github"
+    },
     "typescript-advanced-types": {
       "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
       "computedHash": "4ec5abb7c8d48abd6dfea0c4acd9816b5e114ac4c8da9be0fdac68bed92e9abf",
       "installMode": "copy",
       "skillPath": "plugins/javascript-typescript/skills/typescript-advanced-types/SKILL.md",
       "source": "wshobson/agents",
-      "sourceType": "github"
-    },
-    "vercel-composition-patterns": {
-      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
-      "computedHash": "b65525acaa709f7565aefd21d5def822cb4169cb1e78cd0e4fef630f084ff088",
-      "installMode": "copy",
-      "skillPath": "skills/composition-patterns/SKILL.md",
-      "source": "vercel-labs/agent-skills",
       "sourceType": "github"
     },
     "vite": {

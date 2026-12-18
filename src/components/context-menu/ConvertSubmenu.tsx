@@ -7,6 +7,7 @@ import {
   groupConversionFormats,
 } from '../../converter';
 import { ChevronRightIcon, ConvertIcon } from '../Icons';
+import { pure } from '../pure';
 
 interface ConvertSubmenuProps {
   open: boolean;
@@ -21,7 +22,7 @@ interface ConvertSubmenuProps {
   onPickOtherFile: () => void;
 }
 
-export function ConvertSubmenu({
+function ConvertSubmenuInner({
   open,
   label,
   formats,
@@ -92,6 +93,8 @@ export function ConvertSubmenu({
     </div>
   );
 }
+
+export const ConvertSubmenu = pure(ConvertSubmenuInner);
 
 interface FormatGroupSectionProps {
   group: ConversionFormatGroup;

@@ -5,10 +5,10 @@ import type {
 } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isTauri } from '@tauri-apps/api/core';
-import { EmptyStage } from './components/EmptyStage';
-import { ErrorBanner, type ActiveErrorState } from './components/ErrorBanner';
+import { EmptyStage } from './components/player/EmptyStage';
+import { ErrorBanner, type ActiveErrorState } from './components/feedback/ErrorBanner';
 import { HistoryIcon } from './components/Icons';
-import { LazyAudioVisualizer } from './components/LazyAudioVisualizer';
+import { LazyAudioVisualizer } from './components/visualizer/LazyAudioVisualizer';
 import {
   LazyConfirmDialog,
   LazyContextMenu,
@@ -20,7 +20,7 @@ import {
   preloadContextMenu,
   preloadPlayerOverlays,
 } from './components/LazyOverlays';
-import type { ContextMenuState } from './components/ContextMenu';
+import type { ContextMenuState } from './components/context-menu/ContextMenu';
 import { PlaybackClock } from './playbackClock';
 import type { PaletteId, SensitivityId, VisualizerMode } from './components/visualizer/visualizerOptions';
 import { ContextZone, resolveContextTarget } from './converter';
@@ -145,11 +145,15 @@ export function App() {
   const [visualizerSensitivity, setVisualizerSensitivity] = useState<SensitivityId>('high');
   const [visualizerTitleVisible, setVisualizerTitleVisible] = useState<boolean>(true);
 
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const lastOsdPctRef = useRef<number>(-1);
+
   const reportError = useCallback((title: string, err: unknown) => {
-    setActiveError({
-      title,
-      detail: formatErrorDetail(err),
-    });
+    const detail = formatErrorDetail(err);
+    setActiveError((prev) =>
+      prev && prev.title === title && prev.detail === detail ? prev : { title, detail },
+    );
   }, []);
 
   const clearError = useCallback(() => {
@@ -157,7 +161,7 @@ export function App() {
   }, []);
 
   const showOsd = useCallback((text: string) => {
-    setOsdText(text);
+    setOsdText((prev) => (prev === text ? prev : text));
     setOsdVisible(true);
     if (osdTimerRef.current !== null) {
       window.clearTimeout(osdTimerRef.current);
@@ -485,8 +489,7 @@ export function App() {
     setPendingDelete(null);
     setIsDragOver(false);
     setControlsVisible(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clearError, videoEngine.stop, videoEngine.resetInstallState]);
+  }, [audioEngine.stop, clearError, videoEngine.stop, videoEngine.resetInstallState]);
 
   // Desktop shell integration (file associations, native drag-drop, reset on hide-to-tray)
   useEffect(() => {
@@ -674,26 +677,34 @@ export function App() {
 
   const toggleSelectAllHistory = useCallback(() => {
     setSelectedHistoryIds((prev) => {
-      const allSelected = history.length > 0 && history.every((h) => prev.has(h.id));
+      if (history.length === 0) {
+        return prev.size === 0 ? prev : new Set();
+      }
+      const allSelected = history.every((h) => prev.has(h.id));
       if (allSelected) {
-        return new Set();
+        return prev.size === 0 ? prev : new Set();
       }
       return new Set(history.map((h) => h.id));
     });
   }, [history]);
 
   const selectHistoryRange = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
     setSelectedHistoryIds((prev) => {
+      let changed = false;
       const next = new Set(prev);
       for (const id of ids) {
-        next.add(id);
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
       }
-      return next;
+      return changed ? next : prev;
     });
   }, []);
 
   const clearHistorySelection = useCallback(() => {
-    setSelectedHistoryIds(new Set());
+    setSelectedHistoryIds((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
 
   const executeRemoveIds = useCallback(
@@ -1126,9 +1137,13 @@ export function App() {
       const rect = cachedRect ?? volBarRef.current?.getBoundingClientRect();
       if (!rect) return;
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
-      setVolume(ratio);
+      setVolume((prev) => (Math.abs(prev - ratio) < 0.001 ? prev : ratio));
       if (actionStateRef.current.muted && ratio > 0) setMuted(false);
-      showOsd(`Volumen ${Math.round(ratio * 100)}%`);
+      const pct = Math.round(ratio * 100);
+      if (lastOsdPctRef.current !== pct) {
+        lastOsdPctRef.current = pct;
+        showOsd(`Volumen ${pct}%`);
+      }
     },
     [showOsd],
   );
@@ -1139,31 +1154,122 @@ export function App() {
       window.clearTimeout(drawerLeaveTimerRef.current);
       drawerLeaveTimerRef.current = null;
     }
-    setDrawerOpen(true);
+    if (!drawerOpenRef.current) {
+      setDrawerOpen(true);
+    }
     bumpControlsActivity();
   }, [bumpControlsActivity]);
 
-  const handleStageMouseMove = (e: TargetedMouseEvent<HTMLDivElement>) => {
-    if (!usingMouseRef.current) return;
-    bumpControlsActivity();
-    if (e.clientX <= LEFT_TRIGGER_PX && e.clientX >= 0) {
-      if (drawerLeaveTimerRef.current !== null) {
-        window.clearTimeout(drawerLeaveTimerRef.current);
-        drawerLeaveTimerRef.current = null;
-      }
-      setDrawerOpen(true);
-    }
-  };
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+  }, []);
 
-  const handleDrawerEnter = () => {
+  const closeContextMenu = useCallback(() => {
+    setContextMenu(null);
+  }, []);
+
+  const cancelPendingDelete = useCallback(() => {
+    setPendingDelete(null);
+  }, []);
+
+  const handleOpenFileClick = useCallback(() => {
+    void openFilePicker();
+  }, [openFilePicker]);
+
+  const handleDownloadMpv = useCallback(() => {
+    void videoEngine.installMpv();
+  }, [videoEngine.installMpv]);
+
+  const handleTogglePlayPause = useCallback(() => {
+    handleAction({ type: 'TogglePlayPause' });
+  }, [handleAction]);
+
+  const handlePlayHistoryItem = useCallback(
+    (id: string) => {
+      const entry = historyRef.current.find((h) => h.id === id);
+      if (entry) openHistoryEntry(entry);
+    },
+    [openHistoryEntry],
+  );
+
+  const handleOpenConvertFile = useCallback(() => {
+    conversionEngine.openEmptyAndPick();
+    void conversionEngine.pickAnyFile();
+  }, [conversionEngine.openEmptyAndPick, conversionEngine.pickAnyFile]);
+
+  const handlePickMoreConversionFiles = useCallback(() => {
+    void conversionEngine.pickAnyFile();
+  }, [conversionEngine.pickAnyFile]);
+
+  const handleSelectVisualizerMode = useCallback(
+    (m: VisualizerMode) => {
+      setVisualizerMode(m);
+      bumpControlsActivity();
+    },
+    [bumpControlsActivity],
+  );
+
+  const handleSelectVisualizerPalette = useCallback(
+    (p: PaletteId) => {
+      setVisualizerPalette(p);
+      bumpControlsActivity();
+    },
+    [bumpControlsActivity],
+  );
+
+  const handleSelectVisualizerSensitivity = useCallback(
+    (s: SensitivityId) => {
+      setVisualizerSensitivity(s);
+      bumpControlsActivity();
+    },
+    [bumpControlsActivity],
+  );
+
+  const handleToggleVisualizerTitle = useCallback(() => {
+    setVisualizerTitleVisible((prev) => !prev);
+    bumpControlsActivity();
+  }, [bumpControlsActivity]);
+
+  const handleContextMenuHistoryItem = useCallback(
+    (e: TargetedMouseEvent<HTMLElement>, entry: HistoryEntry) => {
+      openContextMenuAt(e.clientX, e.clientY, 'history-item', entry.id);
+    },
+    [openContextMenuAt],
+  );
+
+  const handleContextMenuDrawer = useCallback(
+    (e: TargetedMouseEvent<HTMLElement>) => {
+      openContextMenuAt(e.clientX, e.clientY, 'history-empty');
+    },
+    [openContextMenuAt],
+  );
+
+  const handleStageMouseMove = useCallback(
+    (e: TargetedMouseEvent<HTMLDivElement>) => {
+      if (!usingMouseRef.current) return;
+      bumpControlsActivity();
+      if (e.clientX <= LEFT_TRIGGER_PX && e.clientX >= 0) {
+        if (drawerLeaveTimerRef.current !== null) {
+          window.clearTimeout(drawerLeaveTimerRef.current);
+          drawerLeaveTimerRef.current = null;
+        }
+        if (!drawerOpenRef.current) {
+          setDrawerOpen(true);
+        }
+      }
+    },
+    [bumpControlsActivity],
+  );
+
+  const handleDrawerEnter = useCallback(() => {
     if (!usingMouseRef.current) return;
     if (drawerLeaveTimerRef.current !== null) {
       window.clearTimeout(drawerLeaveTimerRef.current);
       drawerLeaveTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const handleDrawerLeave = () => {
+  const handleDrawerLeave = useCallback(() => {
     if (!usingMouseRef.current) return;
     if (contextMenuOpenRef.current || confirmOpenRef.current) return;
     if (drawerLeaveTimerRef.current !== null) {
@@ -1174,32 +1280,44 @@ export function App() {
         setDrawerOpen(false);
       }
     }, DRAWER_HIDE_DELAY_MS);
-  };
+  }, []);
 
-  const handleStageWheel = (e: TargetedWheelEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    if (target.closest('[data-velox-drawer="true"]')) {
-      return;
-    }
-    const delta = e.deltaY < 0 ? 0.05 : -0.05;
-    handleAction({ type: 'AdjustVolume', delta });
-  };
+  const handleStageWheel = useCallback(
+    (e: TargetedWheelEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement;
+      if (target.closest('[data-velox-drawer="true"]')) {
+        return;
+      }
+      const delta = e.deltaY < 0 ? 0.05 : -0.05;
+      handleAction({ type: 'AdjustVolume', delta });
+    },
+    [handleAction],
+  );
 
-  const handleDrop = (e: TargetedDragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
+  const handleDrop = useCallback(
+    (e: TargetedDragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragOver(false);
 
-    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-      loadFiles(e.dataTransfer.files);
-    }
-  };
+      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+        loadFiles(e.dataTransfer.files);
+      }
+    },
+    [loadFiles],
+  );
 
   const handleStagePrimaryClick = useCallback(() => {
     if (drawerOpenRef.current) {
       setDrawerOpen(false);
     } else {
       handleAction({ type: 'TogglePlayPause' });
+    }
+  }, [handleAction]);
+
+  const handleStageDblClick = useCallback(() => {
+    if (!drawerOpenRef.current) {
+      handleAction({ type: 'ToggleFullscreen' });
     }
   }, [handleAction]);
 
@@ -1325,11 +1443,7 @@ export function App() {
       {isMpvMode && hasVideo && !showVideoPrompt && (
         <div
           onClick={handleStagePrimaryClick}
-          onDblClick={() => {
-            if (!drawerOpen) {
-              handleAction({ type: 'ToggleFullscreen' });
-            }
-          }}
+          onDblClick={handleStageDblClick}
           className="size-full bg-transparent"
         />
       )}
@@ -1339,7 +1453,7 @@ export function App() {
         <LazyVideoEnginePrompt
           title={currentItem.title}
           installState={videoEngine.installState}
-          onDownload={() => void videoEngine.installMpv()}
+          onDownload={handleDownloadMpv}
           onCancelDownload={videoEngine.cancelMpvInstall}
           onCloseVideo={resetPlayer}
         />
@@ -1351,11 +1465,7 @@ export function App() {
         crossOrigin="anonymous"
         playsInline
         onClick={handleStagePrimaryClick}
-        onDblClick={() => {
-          if (!drawerOpen) {
-            handleAction({ type: 'ToggleFullscreen' });
-          }
-        }}
+        onDblClick={handleStageDblClick}
         onLoadedMetadata={(e) => {
           if (isMpvModeRef.current || !isHtmlEngineActive) return;
           audioEngine.handleLoadedMetadata(e.currentTarget.duration);
@@ -1401,7 +1511,7 @@ export function App() {
           history={history}
           selectedIds={selectedHistoryIds}
           showFloatingHistoryButton={showHistoryButton}
-          onOpenFile={() => void openFilePicker()}
+          onOpenFile={handleOpenFileClick}
           onConvertFile={conversionEngine.openFromUi}
           onSelectHistory={openHistoryEntry}
           onToggleSelected={toggleSelectHistoryItem}
@@ -1409,9 +1519,7 @@ export function App() {
           onDeleteSelected={requestRemoveSelectedHistory}
           onClearHistory={requestClearHistory}
           onOpenHistoryDrawer={openDrawerFromTrigger}
-          onContextMenuHistoryItem={(e, entry) =>
-            openContextMenuAt(e.clientX, e.clientY, 'history-item', entry.id)
-          }
+          onContextMenuHistoryItem={handleContextMenuHistoryItem}
         />
       )}
 
@@ -1517,13 +1625,9 @@ export function App() {
           onClearSelection={clearHistorySelection}
           onDeleteSelected={requestRemoveSelectedHistory}
           onClearHistory={requestClearHistory}
-          onClose={() => setDrawerOpen(false)}
-          onContextMenuItem={(e, entry) =>
-            openContextMenuAt(e.clientX, e.clientY, 'history-item', entry.id)
-          }
-          onContextMenuDrawer={(e) =>
-            openContextMenuAt(e.clientX, e.clientY, 'history-empty')
-          }
+          onClose={closeDrawer}
+          onContextMenuItem={handleContextMenuHistoryItem}
+          onContextMenuDrawer={handleContextMenuDrawer}
           onMouseEnter={handleDrawerEnter}
           onMouseLeave={handleDrawerLeave}
         />
@@ -1539,39 +1643,21 @@ export function App() {
           visualizerPalette={visualizerPalette}
           visualizerSensitivity={visualizerSensitivity}
           visualizerTitleVisible={visualizerTitleVisible}
-          onClose={() => setContextMenu(null)}
-          onTogglePlayPause={() => handleAction({ type: 'TogglePlayPause' })}
-          onOpenFile={() => void openFilePicker()}
-          onPlayHistoryItem={(id) => {
-            const entry = history.find((h) => h.id === id);
-            if (entry) openHistoryEntry(entry);
-          }}
+          onClose={closeContextMenu}
+          onTogglePlayPause={handleTogglePlayPause}
+          onOpenFile={handleOpenFileClick}
+          onPlayHistoryItem={handlePlayHistoryItem}
           onToggleSelectHistoryItem={toggleSelectHistoryItem}
           onRemoveHistoryItem={requestRemoveHistoryItem}
           onRemoveSelectedHistory={requestRemoveSelectedHistory}
           onClearHistory={requestClearHistory}
           onClearSelection={clearHistorySelection}
           onConvert={conversionEngine.openDialog}
-          onOpenConvertFile={() => {
-            conversionEngine.openEmptyAndPick();
-            void conversionEngine.pickAnyFile();
-          }}
-          onSelectVisualizerMode={(m) => {
-            setVisualizerMode(m);
-            bumpControlsActivity();
-          }}
-          onSelectVisualizerPalette={(p) => {
-            setVisualizerPalette(p);
-            bumpControlsActivity();
-          }}
-          onSelectVisualizerSensitivity={(s) => {
-            setVisualizerSensitivity(s);
-            bumpControlsActivity();
-          }}
-          onToggleVisualizerTitle={() => {
-            setVisualizerTitleVisible((prev) => !prev);
-            bumpControlsActivity();
-          }}
+          onOpenConvertFile={handleOpenConvertFile}
+          onSelectVisualizerMode={handleSelectVisualizerMode}
+          onSelectVisualizerPalette={handleSelectVisualizerPalette}
+          onSelectVisualizerSensitivity={handleSelectVisualizerSensitivity}
+          onToggleVisualizerTitle={handleToggleVisualizerTitle}
         />
       )}
 
@@ -1581,7 +1667,7 @@ export function App() {
           open={conversionEngine.conversionDialog.open}
           initialFormat={conversionEngine.conversionDialog.format}
           sources={conversionEngine.conversionDialog.sources}
-          onPickMoreFiles={() => void conversionEngine.pickAnyFile()}
+          onPickMoreFiles={handlePickMoreConversionFiles}
           onAddDroppedFiles={conversionEngine.addFilesFromList}
           onRemoveSource={conversionEngine.removeSource}
           onStart={conversionEngine.startBatch}
@@ -1652,7 +1738,7 @@ export function App() {
           description={confirmDialogCopy.description}
           confirmLabel={confirmDialogCopy.confirmLabel}
           onConfirm={handleConfirmDelete}
-          onCancel={() => setPendingDelete(null)}
+          onCancel={cancelPendingDelete}
         />
       )}
     </div>

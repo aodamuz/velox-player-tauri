@@ -1,7 +1,8 @@
 import type { TargetedMouseEvent } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef } from 'preact/hooks';
 import type { HistoryEntry } from '../storage';
 import { CheckIcon, CloseIcon, FilmIcon, MoreVerticalIcon, MusicNoteIcon, TrashIcon } from './Icons';
+import { pure } from './pure';
 
 interface HistoryDrawerProps {
   history: HistoryEntry[];
@@ -23,7 +24,7 @@ interface HistoryDrawerProps {
   onMouseLeave: () => void;
 }
 
-export function HistoryDrawer({
+function HistoryDrawerInner({
   history,
   currentItemId,
   selectedIds,
@@ -45,7 +46,13 @@ export function HistoryDrawer({
   const drawerRef = useRef<HTMLElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const anchorIdRef = useRef<string | null>(null);
-  const selectedCount = history.filter((h) => selectedIds.has(h.id)).length;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+
+  const selectedCount = useMemo(
+    () => history.filter((h) => selectedIds.has(h.id)).length,
+    [history, selectedIds],
+  );
   const allSelected = history.length > 0 && selectedCount === history.length;
 
   useEffect(() => {
@@ -55,27 +62,39 @@ export function HistoryDrawer({
     }
   }, []);
 
-  const handleRowClick = (e: TargetedMouseEvent<HTMLButtonElement>, entry: HistoryEntry, idx: number) => {
-    if (e.shiftKey && anchorIdRef.current) {
-      e.preventDefault();
-      const anchorIdx = history.findIndex((item) => item.id === anchorIdRef.current);
-      if (anchorIdx !== -1) {
-        const start = Math.min(anchorIdx, idx);
-        const end = Math.max(anchorIdx, idx);
-        onSelectRange(history.slice(start, end + 1).map((item) => item.id));
+  const handleRowClick = useCallback(
+    (e: TargetedMouseEvent<HTMLButtonElement>, entry: HistoryEntry, idx: number) => {
+      if (e.shiftKey && anchorIdRef.current) {
+        e.preventDefault();
+        const curHistory = historyRef.current;
+        const anchorIdx = curHistory.findIndex((item) => item.id === anchorIdRef.current);
+        if (anchorIdx !== -1) {
+          const start = Math.min(anchorIdx, idx);
+          const end = Math.max(anchorIdx, idx);
+          onSelectRange(curHistory.slice(start, end + 1).map((item) => item.id));
+          return;
+        }
+      }
+
+      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+        e.preventDefault();
+        anchorIdRef.current = entry.id;
+        onToggleSelected(entry.id);
         return;
       }
-    }
 
-    if (e.ctrlKey || e.metaKey || e.shiftKey) {
-      e.preventDefault();
+      onSelectEntry(entry);
+    },
+    [onSelectEntry, onSelectRange, onToggleSelected],
+  );
+
+  const handleRowContextMenu = useCallback(
+    (e: TargetedMouseEvent<HTMLElement>, entry: HistoryEntry) => {
       anchorIdRef.current = entry.id;
-      onToggleSelected(entry.id);
-      return;
-    }
-
-    onSelectEntry(entry);
-  };
+      onContextMenuItem(e, entry);
+    },
+    [onContextMenuItem],
+  );
 
   return (
     <aside
@@ -151,95 +170,17 @@ export function HistoryDrawer({
             </p>
           </div>
         ) : (
-          history.map((entry, idx) => {
-            const isCurrent = currentItemId === entry.id;
-            const isSelected = selectedIds.has(entry.id);
-            return (
-              <div
-                key={entry.id}
-                role="listitem"
-                data-history-item-id={entry.id}
-                data-selected={isSelected ? 'true' : 'false'}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  anchorIdRef.current = entry.id;
-                  onContextMenuItem(e, entry);
-                }}
-                className={`group relative overflow-hidden flex items-center gap-2 rounded-xl px-2.5 py-2 border transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_56px] ${
-                  isSelected
-                    ? 'bg-sky-400/15 border-sky-400/65 text-white'
-                    : isCurrent
-                      ? 'bg-white/[0.08] border-white/15 text-ink-bright'
-                      : 'border-transparent hover:bg-white/[0.06] hover:border-border-subtle text-ink-item'
-                }`}
-              >
-
-                <button
-                  type="button"
-                  onClick={(e) => handleRowClick(e, entry, idx)}
-                  aria-label={isSelected ? `${entry.title} (seleccionado)` : entry.title}
-                  className="min-w-0 flex-1 flex items-center gap-2.5 text-left cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                >
-                  <span
-                    className={`size-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                      isSelected
-                        ? 'bg-sky-400 text-zinc-950 shadow-sm'
-                        : isCurrent
-                          ? 'bg-sky-400/20 text-sky-300'
-                          : 'bg-white/6 text-ink-soft group-hover:text-ink-primary'
-                    }`}
-                  >
-                    {isSelected ? (
-                      <CheckIcon className="size-4" />
-                    ) : entry.isAudio ? (
-                      <MusicNoteIcon className="size-4" />
-                    ) : (
-                      <FilmIcon className="size-4" />
-                    )}
-                  </span>
-
-                  <span className="min-w-0 flex-1">
-                    <span
-                      className={`block truncate text-label leading-drawer-title ${
-                        isSelected
-                          ? 'font-semibold text-white'
-                          : isCurrent
-                            ? 'font-medium text-sky-300'
-                            : 'font-medium text-ink-item'
-                      }`}
-                    >
-                      {entry.title}
-                    </span>
-                    <span
-                      className={`block truncate text-tiny leading-4 ${
-                        isSelected ? 'text-sky-200/80' : 'text-ink-secondary'
-                      }`}
-                    >
-                      {entry.subtitle}
-                    </span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  aria-label={`Acciones para ${entry.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    anchorIdRef.current = entry.id;
-                    onContextMenuItem(e, entry);
-                  }}
-                  className={`size-7 rounded-lg flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                    isSelected
-                      ? 'text-sky-200 hover:text-white hover:bg-sky-400/25'
-                      : 'text-ink-subtle hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  <MoreVerticalIcon className="size-4" />
-                </button>
-              </div>
-            );
-          })
+          history.map((entry, idx) => (
+            <HistoryRow
+              key={entry.id}
+              entry={entry}
+              idx={idx}
+              isCurrent={currentItemId === entry.id}
+              isSelected={selectedIds.has(entry.id)}
+              onRowClick={handleRowClick}
+              onRowContextMenu={handleRowContextMenu}
+            />
+          ))
         )}
       </div>
 
@@ -288,4 +229,106 @@ export function HistoryDrawer({
     </aside>
   );
 }
+
+export const HistoryDrawer = pure(HistoryDrawerInner);
+
+interface HistoryRowProps {
+  entry: HistoryEntry;
+  idx: number;
+  isCurrent: boolean;
+  isSelected: boolean;
+  onRowClick: (e: TargetedMouseEvent<HTMLButtonElement>, entry: HistoryEntry, idx: number) => void;
+  onRowContextMenu: (e: TargetedMouseEvent<HTMLElement>, entry: HistoryEntry) => void;
+}
+
+const HistoryRow = pure(function HistoryRow({
+  entry,
+  idx,
+  isCurrent,
+  isSelected,
+  onRowClick,
+  onRowContextMenu,
+}: HistoryRowProps) {
+  return (
+    <div
+      role="listitem"
+      data-history-item-id={entry.id}
+      data-selected={isSelected ? 'true' : 'false'}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onRowContextMenu(e, entry);
+      }}
+      className={`group relative overflow-hidden flex items-center gap-2 rounded-xl px-2.5 py-2 border transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_56px] ${
+        isSelected
+          ? 'bg-sky-400/15 border-sky-400/65 text-white'
+          : isCurrent
+            ? 'bg-white/[0.08] border-white/15 text-ink-bright'
+            : 'border-transparent hover:bg-white/[0.06] hover:border-border-subtle text-ink-item'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={(e) => onRowClick(e, entry, idx)}
+        aria-label={isSelected ? `${entry.title} (seleccionado)` : entry.title}
+        className="min-w-0 flex-1 flex items-center gap-2.5 text-left cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+      >
+        <span
+          className={`size-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+            isSelected
+              ? 'bg-sky-400 text-zinc-950 shadow-sm'
+              : isCurrent
+                ? 'bg-sky-400/20 text-sky-300'
+                : 'bg-white/6 text-ink-soft group-hover:text-ink-primary'
+          }`}
+        >
+          {isSelected ? (
+            <CheckIcon className="size-4" />
+          ) : entry.isAudio ? (
+            <MusicNoteIcon className="size-4" />
+          ) : (
+            <FilmIcon className="size-4" />
+          )}
+        </span>
+
+        <span className="min-w-0 flex-1">
+          <span
+            className={`block truncate text-label leading-drawer-title ${
+              isSelected
+                ? 'font-semibold text-white'
+                : isCurrent
+                  ? 'font-medium text-sky-300'
+                  : 'font-medium text-ink-item'
+            }`}
+          >
+            {entry.title}
+          </span>
+          <span
+            className={`block truncate text-tiny leading-4 ${
+              isSelected ? 'text-sky-200/80' : 'text-ink-secondary'
+            }`}
+          >
+            {entry.subtitle}
+          </span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        aria-label={`Acciones para ${entry.title}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onRowContextMenu(e, entry);
+        }}
+        className={`size-7 rounded-lg flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+          isSelected
+            ? 'text-sky-200 hover:text-white hover:bg-sky-400/25'
+            : 'text-ink-subtle hover:text-white hover:bg-white/10'
+        }`}
+      >
+        <MoreVerticalIcon className="size-4" />
+      </button>
+    </div>
+  );
+});
 

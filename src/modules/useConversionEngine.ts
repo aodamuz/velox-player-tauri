@@ -46,6 +46,8 @@ export function useConversionEngine({
   onReportError,
 }: UseConversionEngineParams) {
   const [conversionState, setConversionState] = useState<ConversionProgressState | null>(null);
+  const conversionStateRef = useRef<ConversionProgressState | null>(null);
+  conversionStateRef.current = conversionState;
   const conversionCtrlRef = useRef<ConversionController | null>(null);
   const [conversionDialog, setConversionDialog] = useState<ConversionDialogState>({
     open: false,
@@ -190,12 +192,13 @@ export function useConversionEngine({
       options: ConversionOptions,
       ffmpegVariant?: FfmpegDownloadVariant,
     ) => {
+      const activeState = conversionStateRef.current;
       if (
-        conversionState &&
-        (conversionState.status === 'resolving' ||
-          conversionState.status === 'downloading' ||
-          conversionState.status === 'loading' ||
-          conversionState.status === 'converting')
+        activeState &&
+        (activeState.status === 'resolving' ||
+          activeState.status === 'downloading' ||
+          activeState.status === 'loading' ||
+          activeState.status === 'converting')
       ) {
         onShowOsd('Ya hay una conversión en curso');
         return;
@@ -223,7 +226,7 @@ export function useConversionEngine({
           onReportError('No se pudo cargar el motor de conversión', err);
         });
     },
-    [conversionState, onReportError, onShowOsd],
+    [onReportError, onShowOsd],
   );
 
   const cancelBatch = useCallback(() => {

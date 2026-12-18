@@ -1,3 +1,4 @@
+import type { TargetedPointerEvent } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
   ConversionFormatId,
@@ -149,6 +150,55 @@ export function ContextMenuActions({
     [clearTimers],
   );
 
+  const targetItemsRef = useRef(target.items);
+  targetItemsRef.current = target.items;
+
+  const handleVisualizerEnter = useCallback(
+    (e: TargetedPointerEvent<HTMLDivElement>) => handleSubmenuEnter('visualizer', e.pointerType),
+    [handleSubmenuEnter],
+  );
+  const handleVisualizerLeave = useCallback(
+    (e: TargetedPointerEvent<HTMLDivElement>) => handleSubmenuLeave('visualizer', e.pointerType),
+    [handleSubmenuLeave],
+  );
+  const handleVisualizerToggle = useCallback(
+    () => handleSubmenuToggle('visualizer'),
+    [handleSubmenuToggle],
+  );
+  const handleSelectMode = useCallback(
+    (m: VisualizerMode) => onRunAndClose(() => onSelectVisualizerMode(m)),
+    [onRunAndClose, onSelectVisualizerMode],
+  );
+  const handleSelectPalette = useCallback(
+    (p: PaletteId) => onRunAndClose(() => onSelectVisualizerPalette(p)),
+    [onRunAndClose, onSelectVisualizerPalette],
+  );
+  const handleSelectSensitivity = useCallback(
+    (s: SensitivityId) => onRunAndClose(() => onSelectVisualizerSensitivity(s)),
+    [onRunAndClose, onSelectVisualizerSensitivity],
+  );
+
+  const handleConvertEnter = useCallback(
+    (e: TargetedPointerEvent<HTMLDivElement>) => handleSubmenuEnter('convert', e.pointerType),
+    [handleSubmenuEnter],
+  );
+  const handleConvertLeave = useCallback(
+    (e: TargetedPointerEvent<HTMLDivElement>) => handleSubmenuLeave('convert', e.pointerType),
+    [handleSubmenuLeave],
+  );
+  const handleConvertOpen = useCallback(
+    () => handleSubmenuToggle('convert', true),
+    [handleSubmenuToggle],
+  );
+  const handleSelectConvertFormat = useCallback(
+    (formatId: ConversionFormatId) => onRunAndClose(() => onConvert(targetItemsRef.current, formatId)),
+    [onRunAndClose, onConvert],
+  );
+  const handlePickOtherConvertFile = useCallback(
+    () => onRunAndClose(onOpenConvertFile),
+    [onRunAndClose, onOpenConvertFile],
+  );
+
   return (
     <>
       {target.mode === 'current' && (
@@ -168,12 +218,12 @@ export function ContextMenuActions({
             sensitivity={visualizerSensitivity}
             openLeft={openSubmenuLeft}
             openUpward={openSubmenuUpward}
-            onPointerEnter={(e) => handleSubmenuEnter('visualizer', e.pointerType)}
-            onPointerLeave={(e) => handleSubmenuLeave('visualizer', e.pointerType)}
-            onToggle={() => handleSubmenuToggle('visualizer')}
-            onSelectMode={(m) => onRunAndClose(() => onSelectVisualizerMode(m))}
-            onSelectPalette={(p) => onRunAndClose(() => onSelectVisualizerPalette(p))}
-            onSelectSensitivity={(s) => onRunAndClose(() => onSelectVisualizerSensitivity(s))}
+            onPointerEnter={handleVisualizerEnter}
+            onPointerLeave={handleVisualizerLeave}
+            onToggle={handleVisualizerToggle}
+            onSelectMode={handleSelectMode}
+            onSelectPalette={handleSelectPalette}
+            onSelectSensitivity={handleSelectSensitivity}
           />
           <ContextMenuItem
             icon={<span className="text-sky-400 font-semibold">{visualizerTitleVisible ? '◉' : '○'}</span>}
@@ -208,11 +258,11 @@ export function ContextMenuActions({
         formats={formats}
         openLeft={openSubmenuLeft}
         openUpward={openSubmenuUpward}
-        onPointerEnter={(e) => handleSubmenuEnter('convert', e.pointerType)}
-        onPointerLeave={(e) => handleSubmenuLeave('convert', e.pointerType)}
-        onOpen={() => handleSubmenuToggle('convert', true)}
-        onSelectFormat={(formatId) => onRunAndClose(() => onConvert(target.items, formatId))}
-        onPickOtherFile={() => onRunAndClose(onOpenConvertFile)}
+        onPointerEnter={handleConvertEnter}
+        onPointerLeave={handleConvertLeave}
+        onOpen={handleConvertOpen}
+        onSelectFormat={handleSelectConvertFormat}
+        onPickOtherFile={handlePickOtherConvertFile}
       />
 
       {canClearSelection && (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { RefObject } from 'preact';
-import type { VideoEngineInstallState } from '../components/VideoEnginePrompt';
+import type { VideoEngineInstallState } from '../components/player/VideoEnginePrompt';
 import {
   detectMpvBackend,
   listenMpvDownloadProgress,

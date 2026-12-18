@@ -67,11 +67,42 @@ export function usePlaybackClock(clock: PlaybackClock): PlaybackClockSnapshot {
   const [snapshot, setSnapshot] = useState<PlaybackClockSnapshot>(() => clock.getSnapshot());
 
   useEffect(() => {
-    setSnapshot(clock.getSnapshot());
-    return clock.subscribe(() => {
-      setSnapshot(clock.getSnapshot());
-    });
+    const sync = () => {
+      const next = clock.getSnapshot();
+      setSnapshot((prev) =>
+        prev.currentTime === next.currentTime && prev.duration === next.duration ? prev : next,
+      );
+    };
+    sync();
+    return clock.subscribe(sync);
   }, [clock]);
 
   return snapshot;
 }
+
+export function usePlaybackSeconds(clock: PlaybackClock): PlaybackClockSnapshot {
+  const [snapshot, setSnapshot] = useState<PlaybackClockSnapshot>(() => {
+    const cur = clock.getSnapshot();
+    return {
+      currentTime: Math.floor(cur.currentTime),
+      duration: Math.floor(cur.duration),
+    };
+  });
+
+  useEffect(() => {
+    const sync = () => {
+      const nextTime = Math.floor(clock.getCurrentTime());
+      const nextDuration = Math.floor(clock.getDuration());
+      setSnapshot((prev) =>
+        prev.currentTime === nextTime && prev.duration === nextDuration
+          ? prev
+          : { currentTime: nextTime, duration: nextDuration },
+      );
+    };
+    sync();
+    return clock.subscribe(sync);
+  }, [clock]);
+
+  return snapshot;
+}
+
