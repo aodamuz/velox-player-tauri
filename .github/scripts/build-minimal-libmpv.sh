@@ -42,6 +42,8 @@ pacman -S --needed --noconfirm \
   mingw-w64-x86_64-python-jinja \
   mingw-w64-x86_64-python-glad \
   mingw-w64-x86_64-fast_float \
+  mingw-w64-x86_64-shaderc \
+  mingw-w64-x86_64-spirv-cross \
   curl git tar xz make
 
 unset MSYS2_ENV_CONV_EXCL || true
@@ -88,7 +90,7 @@ cd "ffmpeg-${FFMPEG_VER}"
   --disable-shared \
   --pkg-config="${MINGW_PREFIX_UNIX}/bin/pkgconf.exe" \
   --pkg-config-flags="--static" \
-  --extra-cflags="-Os -ffunction-sections -fdata-sections" \
+  --extra-cflags="-O3 -ffunction-sections -fdata-sections" \
   --extra-ldflags="-Wl,--gc-sections" \
   --enable-gpl \
   --enable-version3 \
@@ -115,7 +117,7 @@ make -j"$(nproc)"
 make install
 normalize_pc_files
 
-echo "==> Building minimal static libplacebo ${LIBPLACEBO_VER} (OpenGL only)..."
+echo "==> Building minimal static libplacebo ${LIBPLACEBO_VER} (D3D11 + OpenGL)..."
 cd "${SRC_DIR}"
 rm -rf "libplacebo-${LIBPLACEBO_VER}"
 git clone --depth 1 --branch "${LIBPLACEBO_VER}" --recurse-submodules --shallow-submodules \
@@ -124,18 +126,18 @@ cd "libplacebo-${LIBPLACEBO_VER}"
 
 LP_OPTS=(
   --prefix="${PREFIX_MIXED}"
-  --buildtype=minsize
+  --buildtype=release
   -Ddefault_library=static
   -Dprefer_static=true
-  "-Dc_args=-Os -ffunction-sections -fdata-sections"
-  "-Dcpp_args=-Os -ffunction-sections -fdata-sections"
+  "-Dc_args=-O2 -ffunction-sections -fdata-sections"
+  "-Dcpp_args=-O2 -ffunction-sections -fdata-sections"
 )
 add_opt_if_exists LP_OPTS opengl enabled
 add_opt_if_exists LP_OPTS vulkan disabled
 add_opt_if_exists LP_OPTS vk-proc-addr disabled
-add_opt_if_exists LP_OPTS shaderc disabled
+add_opt_if_exists LP_OPTS shaderc enabled
 add_opt_if_exists LP_OPTS glslang disabled
-add_opt_if_exists LP_OPTS d3d11 disabled
+add_opt_if_exists LP_OPTS d3d11 enabled
 add_opt_if_exists LP_OPTS lcms disabled
 add_opt_if_exists LP_OPTS dovi disabled
 add_opt_if_exists LP_OPTS libdovi disabled
@@ -152,7 +154,7 @@ ninja -C build install
 normalize_pc_files
 
 echo "==> Verifying pkg-config resolution via ${PKG_CONFIG}..."
-for mod in libavcodec libavformat libavutil libswscale libswresample libavfilter libplacebo libass; do
+for mod in libavcodec libavformat libavutil libswscale libswresample libavfilter libplacebo libass shaderc spirv-cross-c-shared; do
   ver="$("${PKG_CONFIG}" --modversion "${mod}")"
   echo "  ${mod} ${ver}"
 done
@@ -196,11 +198,11 @@ PY
 
 MPV_OPTS=(
   --prefix="${PREFIX_MIXED}"
-  --buildtype=minsize
+  --buildtype=release
   -Dprefer_static=true
   -Dc_std=gnu17
-  "-Dc_args=-Os -ffunction-sections -fdata-sections"
-  "-Dcpp_args=-Os -ffunction-sections -fdata-sections"
+  "-Dc_args=-O2 -ffunction-sections -fdata-sections"
+  "-Dcpp_args=-O2 -ffunction-sections -fdata-sections"
   "-Dc_link_args=-static-libgcc -static-libstdc++ -Wl,--gc-sections -Wl,-Bstatic,-lwinpthread,-Bdynamic"
   "-Dcpp_link_args=-static-libgcc -static-libstdc++ -Wl,--gc-sections -Wl,-Bstatic,-lwinpthread,-Bdynamic"
 )
@@ -223,11 +225,11 @@ add_opt_if_exists MPV_OPTS zimg disabled
 add_opt_if_exists MPV_OPTS vapoursynth disabled
 add_opt_if_exists MPV_OPTS uchardet disabled
 add_opt_if_exists MPV_OPTS lcms2 disabled
-add_opt_if_exists MPV_OPTS shaderc disabled
-add_opt_if_exists MPV_OPTS spirv-cross disabled
+add_opt_if_exists MPV_OPTS shaderc enabled
+add_opt_if_exists MPV_OPTS spirv-cross enabled
 add_opt_if_exists MPV_OPTS vulkan disabled
-add_opt_if_exists MPV_OPTS d3d11 disabled
-add_opt_if_exists MPV_OPTS direct3d disabled
+add_opt_if_exists MPV_OPTS d3d11 enabled
+add_opt_if_exists MPV_OPTS direct3d enabled
 add_opt_if_exists MPV_OPTS egl-angle disabled
 add_opt_if_exists MPV_OPTS egl-angle-win32 disabled
 add_opt_if_exists MPV_OPTS gl enabled
