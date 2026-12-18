@@ -5,7 +5,10 @@ mod ffmpeg_converter;
 mod mpv_player;
 mod tray;
 
-use ffmpeg_converter::{FfmpegState, ffmpeg_cancel, ffmpeg_convert_batch, ffmpeg_is_available};
+use ffmpeg_converter::{
+    FfmpegState, ffmpeg_cancel, ffmpeg_convert_batch, ffmpeg_ensure_binary, ffmpeg_get_status,
+    ffmpeg_is_available, ffmpeg_probe,
+};
 use mpv_player::{
     MpvState, VELOX_IDLE_BG, mpv_frame_step, mpv_init, mpv_is_available, mpv_load, mpv_play_pause,
     mpv_resize, mpv_seek, mpv_set_compressor, mpv_set_loop, mpv_set_speed, mpv_set_volume,
@@ -120,6 +123,9 @@ pub fn run() {
             mpv_set_compressor,
             mpv_stop,
             ffmpeg_is_available,
+            ffmpeg_get_status,
+            ffmpeg_ensure_binary,
+            ffmpeg_probe,
             ffmpeg_convert_batch,
             ffmpeg_cancel,
         ])

@@ -6,8 +6,16 @@ const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig(({ command }) => {
   const isBuild = command === 'build';
+  if (isBuild) {
+    process.env.NODE_ENV = 'production';
+  }
 
   return {
+    define: isBuild
+      ? {
+          'process.env.NODE_ENV': JSON.stringify('production'),
+        }
+      : undefined,
     plugins: [
       preact({
         reactAliasesEnabled: false,
@@ -15,54 +23,68 @@ export default defineConfig(({ command }) => {
         devtoolsInProd: false,
         prefreshEnabled: !isBuild,
       }),
-      tailwindcss(),
+      tailwindcss({
+        optimize: {
+          minify: isBuild,
+        },
+      }),
     ],
     optimizeDeps: {
       exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
     },
-    assetsInclude: ['**/*.wasm'],
     clearScreen: false,
     envPrefix: ['VITE_', 'TAURI_ENV_'],
     build: {
       target: 'esnext',
-      minify: 'oxc',
-      cssMinify: true,
+      sourcemap: false,
+      minify: true,
+      cssMinify: 'lightningcss',
+      modulePreload: { polyfill: false },
       chunkSizeWarningLimit: 650,
-    rolldownOptions: {
-      output: {
-        codeSplitting: {
-          groups: [
-            {
-              name: 'preact-vendor',
-              test: /node_modules[\\/]preact/,
-              priority: 4,
+      rolldownOptions: {
+        output: {
+          comments: false,
+          codeSplitting: {
+            groups: [
+              {
+                name: 'preact-vendor',
+                test: /node_modules[\\/]preact/,
+                priority: 4,
+              },
+              {
+                name: 'three-vendor',
+                test: /node_modules[\\/]three/,
+                priority: 3,
+              },
+              {
+                name: 'gsap-vendor',
+                test: /node_modules[\\/]gsap/,
+                priority: 2,
+              },
+              {
+                name: 'tauri-vendor',
+                test: /node_modules[\\/]@tauri-apps/,
+                priority: 1,
+              },
+            ],
+          },
+          minify: {
+            compress: {
+              target: 'esnext',
+              dropConsole: true,
+              dropDebugger: true,
+              unused: true,
+              joinVars: true,
+              sequences: true,
             },
-            {
-              name: 'three-vendor',
-              test: /node_modules[\\/]three/,
-              priority: 3,
+            mangle: {
+              toplevel: true,
+              keepNames: false,
             },
-            {
-              name: 'gsap-vendor',
-              test: /node_modules[\\/]gsap/,
-              priority: 2,
-            },
-            {
-              name: 'tauri-vendor',
-              test: /node_modules[\\/]@tauri-apps/,
-              priority: 1,
-            },
-          ],
-        },
-        minify: {
-          compress: {
-            dropConsole: true,
-            dropDebugger: true,
           },
         },
       },
     },
-  },
   server: {
     host: host || '0.0.0.0',
     port: 3000,

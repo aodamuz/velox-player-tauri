@@ -13,6 +13,7 @@ import { LazyAudioVisualizer } from './components/LazyAudioVisualizer';
 import {
   LazyConfirmDialog,
   LazyContextMenu,
+  LazyConversionDialog,
   LazyConversionPanel,
   LazyHistoryDrawer,
   LazyPlayerControlBar,
@@ -25,6 +26,7 @@ import type { PaletteId, SensitivityId, VisualizerMode } from './components/visu
 import {
   ContextZone,
   ConversionFormatId,
+  ConversionOptions,
   ConvertSourceRef,
   resolveContextTarget,
 } from './converter';
@@ -41,6 +43,7 @@ import {
   listenOpenFiles,
   listenResetPlayer,
   mpvApi,
+  openNativeAnyFileDialog,
   openNativeMediaDialog,
   resolveWebMediaUrl,
   setNativeFullscreen,
@@ -98,6 +101,7 @@ export function App() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const convertFileInputRef = useRef<HTMLInputElement | null>(null);
   const volBarRef = useRef<HTMLDivElement | null>(null);
 
   const audioGraphRef = useRef<VeloxAudioGraph | null>(null);
@@ -144,6 +148,13 @@ export function App() {
   confirmOpenRef.current = Boolean(pendingDelete);
   const [conversionState, setConversionState] = useState<ConversionProgressState | null>(null);
   const conversionCtrlRef = useRef<ConversionController | null>(null);
+  const [conversionDialog, setConversionDialog] = useState<{
+    open: boolean;
+    format: ConversionFormatId;
+    sources: ConversionSourceItem[];
+  }>({ open: false, format: 'mp3', sources: [] });
+  const convertDialogOpenRef = useRef(false);
+  convertDialogOpenRef.current = conversionDialog.open;
 
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const controlsVisibleRef = useRef<boolean>(true);
@@ -1011,17 +1022,9 @@ export function App() {
     [bumpControlsActivity, currentItem, history, selectedHistoryIds],
   );
 
-  const handleStartConversion = useCallback(
-    (items: ConvertSourceRef[], format: ConversionFormatId) => {
-      if (
-        conversionState &&
-        (conversionState.status === 'loading' || conversionState.status === 'converting')
-      ) {
-        showOsd('Ya hay una conversión en curso');
-        return;
-      }
-
-      const sources: ConversionSourceItem[] = items.map((item) => {
+  const resolveConversionSourceItems = useCallback(
+    (items: ConvertSourceRef[]): ConversionSourceItem[] =>
+      items.map((item) => {
         if (currentItem && currentItem.id === item.id) {
           return {
             id: currentItem.id,
@@ -1049,25 +1052,132 @@ export function App() {
           isAudio: item.isAudio,
           path: resolveHistoryEntryPath(item.id) ?? undefined,
         };
+      }),
+    [currentItem],
+  );
+
+  const openConversionDialog = useCallback(
+    (items: ConvertSourceRef[], format: ConversionFormatId) => {
+      setConversionDialog({
+        open: true,
+        format,
+        sources: resolveConversionSourceItems(items),
       });
+    },
+    [resolveConversionSourceItems],
+  );
+
+  const addConversionFilesFromList = useCallback((fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+    const mapped: ConversionSourceItem[] = incoming.map((file) => {
+      const id = `conv::${buildMediaId(file)}`;
+      const isAudio = isAudioFile(file);
+      return {
+        id,
+        title: file.name,
+        isAudio,
+        file,
+      };
+    });
+    setConversionDialog((prev) => {
+      const seen = new Set(prev.sources.map((s) => s.id));
+      const merged = [...prev.sources];
+      for (const item of mapped) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          merged.push(item);
+        }
+      }
+      return { ...prev, open: true, sources: merged };
+    });
+  }, []);
+
+  const pickAnyFileForConversion = useCallback(async () => {
+    if (isTauri()) {
+      try {
+        const paths = await openNativeAnyFileDialog();
+        if (!paths || paths.length === 0) return;
+        const mapped: ConversionSourceItem[] = paths.map((p) => {
+          const item = createMediaItemFromPath(p, resolveWebMediaUrl(p));
+          return {
+            id: `conv::${item.id}`,
+            title: item.title,
+            isAudio: item.isAudio,
+            path: item.path,
+            url: item.url,
+          };
+        });
+        setConversionDialog((prev) => {
+          const seen = new Set(prev.sources.map((s) => s.id));
+          const merged = [...prev.sources];
+          for (const entry of mapped) {
+            if (!seen.has(entry.id)) {
+              seen.add(entry.id);
+              merged.push(entry);
+            }
+          }
+          return { ...prev, open: true, sources: merged };
+        });
+      } catch (err) {
+        reportError('No se pudo abrir el selector de archivos', err);
+      }
+      return;
+    }
+    convertFileInputRef.current?.click();
+  }, [reportError]);
+
+  const handleOpenConverterFromUi = useCallback(() => {
+    if (currentItem) {
+      openConversionDialog([currentItem], currentItem.isAudio ? 'mp3' : 'mp4');
+    } else {
+      setConversionDialog((prev) => ({
+        open: true,
+        format: prev.format,
+        sources: prev.sources,
+      }));
+    }
+  }, [currentItem, openConversionDialog]);
+
+  const handleStartConversion = useCallback(
+    (
+      sources: ConversionSourceItem[],
+      format: ConversionFormatId,
+      options: ConversionOptions,
+    ) => {
+      if (
+        conversionState &&
+        (conversionState.status === 'resolving' ||
+          conversionState.status === 'downloading' ||
+          conversionState.status === 'loading' ||
+          conversionState.status === 'converting')
+      ) {
+        showOsd('Ya hay una conversión en curso');
+        return;
+      }
 
       void import('./ffmpegRunner')
         .then(({ startConversionBatch }) => {
-          conversionCtrlRef.current = startConversionBatch(sources, format, (nextState) => {
-            setConversionState(nextState);
-            if (nextState.status === 'done') {
-              showOsd(nextState.message || 'Conversión completada');
-            } else if (nextState.status === 'error') {
-              showOsd('Error en la conversión');
-            }
-          });
+          conversionCtrlRef.current = startConversionBatch(
+            sources,
+            format,
+            options,
+            (nextState) => {
+              setConversionState(nextState);
+              if (nextState.status === 'done') {
+                showOsd(nextState.message || 'Conversión completada');
+              } else if (nextState.status === 'error') {
+                showOsd('Error en la conversión');
+              }
+            },
+          );
         })
         .catch((err) => {
           showOsd('No se pudo cargar el motor de conversión');
           reportError('No se pudo cargar el motor de conversión', err);
         });
     },
-    [conversionState, currentItem, reportError, showOsd],
+    [conversionState, reportError, showOsd],
   );
 
   const actionStateRef = useRef({
@@ -1368,7 +1478,7 @@ export function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (confirmOpenRef.current) return;
+      if (confirmOpenRef.current || convertDialogOpenRef.current) return;
       const action = mapKeyDown(e);
       if (!action) return;
       e.preventDefault();
@@ -1495,10 +1605,17 @@ export function App() {
       drawerOpen ||
       Boolean(contextMenu) ||
       Boolean(pendingDelete) ||
+      conversionDialog.open ||
       controlsVisible);
 
   const hideCursor =
-    hasVideo && isPlaying && !showControls && !drawerOpen && !contextMenu && !pendingDelete;
+    hasVideo &&
+    isPlaying &&
+    !showControls &&
+    !drawerOpen &&
+    !contextMenu &&
+    !pendingDelete &&
+    !conversionDialog.open;
   const selectedCount = useMemo(
     () => history.filter((h) => selectedHistoryIds.has(h.id)).length,
     [history, selectedHistoryIds],
@@ -1564,7 +1681,7 @@ export function App() {
         hideCursor ? 'cursor-none' : 'cursor-default'
       }`}
     >
-      {/* Hidden native file input */}
+      {/* Hidden native file input (playback) */}
       <input
         ref={fileInputRef}
         type="file"
@@ -1575,6 +1692,21 @@ export function App() {
           const files = e.currentTarget.files;
           if (files && files.length > 0) {
             loadFiles(files);
+            e.currentTarget.value = '';
+          }
+        }}
+      />
+
+      {/* Hidden unrestricted file input (convert any FFmpeg-compatible file) */}
+      <input
+        ref={convertFileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = e.currentTarget.files;
+          if (files && files.length > 0) {
+            addConversionFilesFromList(files);
             e.currentTarget.value = '';
           }
         }}
@@ -1679,6 +1811,7 @@ export function App() {
           selectedIds={selectedHistoryIds}
           showFloatingHistoryButton={showHistoryButton}
           onOpenFile={() => void openFilePicker()}
+          onConvertFile={handleOpenConverterFromUi}
           onSelectHistory={openHistoryEntry}
           onToggleSelected={toggleSelectHistoryItem}
           onClearSelection={clearHistorySelection}
@@ -1827,7 +1960,11 @@ export function App() {
           onRemoveSelectedHistory={requestRemoveSelectedHistory}
           onClearHistory={requestClearHistory}
           onClearSelection={clearHistorySelection}
-          onConvert={handleStartConversion}
+          onConvert={openConversionDialog}
+          onOpenConvertFile={() => {
+            setConversionDialog({ open: true, format: 'mp3', sources: [] });
+            void pickAnyFileForConversion();
+          }}
           onSelectVisualizerMode={(m) => {
             setVisualizerMode(m);
             bumpControlsActivity();
@@ -1844,6 +1981,25 @@ export function App() {
             setVisualizerTitleVisible((prev) => !prev);
             bumpControlsActivity();
           }}
+        />
+      )}
+
+      {/* FFmpeg Conversion Configuration Dialog */}
+      {conversionDialog.open && (
+        <LazyConversionDialog
+          open={conversionDialog.open}
+          initialFormat={conversionDialog.format}
+          sources={conversionDialog.sources}
+          onPickMoreFiles={() => void pickAnyFileForConversion()}
+          onAddDroppedFiles={addConversionFilesFromList}
+          onRemoveSource={(id) =>
+            setConversionDialog((prev) => ({
+              ...prev,
+              sources: prev.sources.filter((s) => s.id !== id),
+            }))
+          }
+          onStart={handleStartConversion}
+          onClose={() => setConversionDialog((prev) => ({ ...prev, open: false }))}
         />
       )}
 
@@ -1892,6 +2048,7 @@ export function App() {
           onVolumeAtClientX={volumeAtClientX}
           onAction={handleAction}
           onCycleSpeed={cycleSpeed}
+          onOpenConverter={handleOpenConverterFromUi}
         />
       )}
 

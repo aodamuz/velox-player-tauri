@@ -30,6 +30,7 @@ export interface ContextMenuProps {
   onClearHistory: () => void;
   onClearSelection: () => void;
   onConvert: (items: ConvertSourceRef[], format: ConversionFormatId) => void;
+  onOpenConvertFile: () => void;
   onSelectVisualizerMode: (mode: VisualizerMode) => void;
   onSelectVisualizerPalette: (palette: PaletteId) => void;
   onSelectVisualizerSensitivity: (sensitivity: SensitivityId) => void;

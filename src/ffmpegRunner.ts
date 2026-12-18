@@ -1,11 +1,17 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import {
+  buildCoverExtractArgs,
+  buildCoverFilename,
   buildFfmpegArgs,
   buildFfmpegCodecArgs,
   buildOutputFilename,
   ConversionFormatId,
+  ConversionOptions,
+  DEFAULT_CONVERSION_OPTIONS,
   getFormatOption,
+  MediaProbeInfo,
+  parseFfmpegProbeStderr,
 } from './converter';
 import { resolveHistoryEntryPath } from './playerState';
 import { getExtension } from './playlist';
@@ -17,20 +23,42 @@ export interface ConversionSourceItem {
   file?: File;
   path?: string;
   url?: string;
+  probe?: MediaProbeInfo | null;
 }
 
-export type ConversionStatus = 'loading' | 'converting' | 'done' | 'error' | 'cancelled';
+export type FfmpegEngineKind = 'system' | 'cached' | 'wasm' | 'missing';
+
+export interface FfmpegSourceStatus {
+  kind: FfmpegEngineKind;
+  path?: string | null;
+  version?: string | null;
+  hasRequiredEncoders: boolean;
+  missingEncoders: string[];
+}
+
+export type ConversionStatus =
+  | 'resolving'
+  | 'downloading'
+  | 'loading'
+  | 'converting'
+  | 'done'
+  | 'error'
+  | 'cancelled';
 
 export interface ConversionProgressState {
   status: ConversionStatus;
+  engineUsed?: FfmpegEngineKind;
   jobIndex: number;
   totalJobs: number;
   fileName: string;
   targetFormat: ConversionFormatId;
   progress: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
   message?: string;
   outputDir?: string;
   failed: string[];
+  warnings: string[];
   completed: number;
 }
 
@@ -44,6 +72,10 @@ interface NativeFfmpegJobRequest {
   outputFilename: string;
   targetFormat: string;
   codecArgs: string[];
+  durationSecs: number | null;
+  coverOutputFilename: string | null;
+  coverStreamIndex: number | null;
+  coverCodec: string | null;
 }
 
 interface NativeFfmpegProgressPayload {
@@ -55,18 +87,133 @@ interface NativeFfmpegProgressPayload {
   status: string;
   outputPath: string | null;
   error: string | null;
+  warning: string | null;
+}
+
+interface NativeFfmpegDownloadPayload {
+  status: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  progress: number;
+  message: string | null;
 }
 
 interface NativeFfmpegBatchResult {
   completed: number;
   failed: string[];
+  warnings: string[];
   cancelled: boolean;
   outputPaths: string[];
+  engineUsed: string;
 }
+
+const FFMPEG_CORE_CDN_BASES = [
+  'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm',
+  'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm',
+] as const;
 
 let wasmFfmpeg: FFmpeg | null = null;
 let wasmLoadPromise: Promise<FFmpeg> | null = null;
-let nativeFfmpegChecked: boolean | null = null;
+
+export async function getFfmpegStatus(): Promise<FfmpegSourceStatus> {
+  if (!isTauri()) {
+    return {
+      kind: 'wasm',
+      path: null,
+      version: null,
+      hasRequiredEncoders: true,
+      missingEncoders: [],
+    };
+  }
+  try {
+    return await invoke<FfmpegSourceStatus>('ffmpeg_get_status');
+  } catch {
+    return {
+      kind: 'missing',
+      path: null,
+      version: null,
+      hasRequiredEncoders: false,
+      missingEncoders: ['libmp3lame', 'libx264', 'aac', 'pcm_s16le'],
+    };
+  }
+}
+
+function probeBrowserMediaElement(url: string, isAudio: boolean): Promise<MediaProbeInfo | null> {
+  return new Promise((resolve) => {
+    const el = document.createElement(isAudio ? 'audio' : 'video');
+    el.preload = 'metadata';
+    el.muted = true;
+    const timer = window.setTimeout(() => {
+      cleanup();
+      resolve(null);
+    }, 3500);
+
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      el.onloadedmetadata = null;
+      el.onerror = null;
+      el.removeAttribute('src');
+      el.load();
+    };
+
+    el.onloadedmetadata = () => {
+      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : undefined;
+      const isVid = el instanceof HTMLVideoElement && el.videoWidth > 0 && el.videoHeight > 0;
+      const info: MediaProbeInfo = {
+        durationSecs: dur,
+        hasVideo: isVid,
+        hasAudio: true,
+        hasCoverArt: false,
+        width: isVid ? el.videoWidth : undefined,
+        height: isVid ? el.videoHeight : undefined,
+      };
+      cleanup();
+      resolve(info);
+    };
+
+    el.onerror = () => {
+      cleanup();
+      resolve(null);
+    };
+
+    el.src = url;
+  });
+}
+
+/**
+ * Probes media metadata without downloading heavy WASM when possible.
+ * On desktop uses the resolved native FFmpeg (`ffmpeg -i`, no `ffprobe` needed).
+ */
+export async function probeConversionSource(
+  source: ConversionSourceItem,
+): Promise<MediaProbeInfo | null> {
+  if (source.probe) return source.probe;
+
+  if (isTauri()) {
+    const nativePath = source.path ?? resolveHistoryEntryPath(source.id);
+    if (nativePath) {
+      try {
+        const stderr = await invoke<string>('ffmpeg_probe', { inputPath: nativePath });
+        return parseFfmpegProbeStderr(stderr);
+      } catch {
+        // Fallback to lightweight metadata element if FFmpeg isn't downloaded yet
+      }
+    }
+  }
+
+  if (source.url) {
+    return probeBrowserMediaElement(source.url, source.isAudio);
+  }
+  if (source.file) {
+    const tempUrl = URL.createObjectURL(source.file);
+    try {
+      return await probeBrowserMediaElement(tempUrl, source.isAudio);
+    } finally {
+      URL.revokeObjectURL(tempUrl);
+    }
+  }
+  return null;
+}
 
 async function ensureWasmFfmpeg(): Promise<FFmpeg> {
   if (wasmFfmpeg && wasmFfmpeg.loaded) {
@@ -75,22 +222,34 @@ async function ensureWasmFfmpeg(): Promise<FFmpeg> {
   if (wasmLoadPromise) {
     return wasmLoadPromise;
   }
+
   wasmLoadPromise = (async () => {
-    const [{ FFmpeg: FFmpegCtor }, coreMod, wasmMod] = await Promise.all([
+    const [{ FFmpeg: FFmpegCtor }, { toBlobURL }] = await Promise.all([
       import('@ffmpeg/ffmpeg'),
-      import('@ffmpeg/core?url'),
-      import('@ffmpeg/core/wasm?url'),
+      import('@ffmpeg/util'),
     ]);
-    const instance = new FFmpegCtor();
-    const absCore = new URL(coreMod.default, window.location.href).href;
-    const absWasm = new URL(wasmMod.default, window.location.href).href;
-    await instance.load({
-      coreURL: absCore,
-      wasmURL: absWasm,
-    });
-    wasmFfmpeg = instance;
-    return instance;
+
+    let lastError: unknown = null;
+    for (const baseURL of FFMPEG_CORE_CDN_BASES) {
+      try {
+        const instance = new FFmpegCtor();
+        const [coreURL, wasmURL] = await Promise.all([
+          toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
+          toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm'),
+        ]);
+        await instance.load({ coreURL, wasmURL });
+        wasmFfmpeg = instance;
+        return instance;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('No se pudo cargar FFmpeg WebAssembly desde CDN.');
   })();
+
   try {
     return await wasmLoadPromise;
   } catch (err) {
@@ -125,7 +284,10 @@ function triggerBrowserDownload(bytes: Uint8Array, filename: string, mimeType: s
   }, 4000);
 }
 
-function createProgressGate(minDelta = 0.01, minIntervalMs = 65): (progress: number, force?: boolean) => boolean {
+function createProgressGate(
+  minDelta = 0.01,
+  minIntervalMs = 65,
+): (progress: number, force?: boolean) => boolean {
   let lastProgress = -1;
   let lastTime = 0;
   return (progress: number, force = false): boolean => {
@@ -146,9 +308,27 @@ function createProgressGate(minDelta = 0.01, minIntervalMs = 65): (progress: num
   };
 }
 
+async function probeWithWasm(ffmpeg: FFmpeg, inputMemName: string): Promise<MediaProbeInfo | null> {
+  let logs = '';
+  const onLog = ({ message }: { message: string }) => {
+    logs += `${message}\n`;
+  };
+  ffmpeg.on('log', onLog);
+  try {
+    await ffmpeg.exec(['-hide_banner', '-i', inputMemName]);
+  } catch {
+    // `ffmpeg -i` without output exits non-zero by design; stderr/logs hold stream details.
+  } finally {
+    ffmpeg.off('log', onLog);
+  }
+  if (!logs) return null;
+  return parseFfmpegProbeStderr(logs);
+}
+
 export function startConversionBatch(
   items: ConversionSourceItem[],
   targetFormat: ConversionFormatId,
+  options: ConversionOptions = DEFAULT_CONVERSION_OPTIONS,
   onProgress: (state: ConversionProgressState) => void,
 ): ConversionController {
   let cancelled = false;
@@ -176,43 +356,89 @@ export function startConversionBatch(
         progress: 0,
         message: 'No hay archivos para convertir.',
         failed: ['Sin archivos'],
+        warnings: [],
         completed: 0,
       });
       return;
     }
 
-    // Try Tauri native FFmpeg first when running in desktop shell
+    const fallbackWarnings: string[] = [];
+
+    // Tier 1 & 2: Native FFmpeg (System PATH -> Minimal cached download) on Tauri desktop
     if (isTauri()) {
-      const nativeJobs: NativeFfmpegJobRequest[] = [];
-      for (const item of items) {
-        const nativePath = item.path ?? resolveHistoryEntryPath(item.id);
-        if (nativePath) {
-          nativeJobs.push({
-            inputPath: nativePath,
-            fileName: item.title,
-            outputFilename: buildOutputFilename(item.title, targetFormat),
-            targetFormat,
-            codecArgs: buildFfmpegCodecArgs(targetFormat, item.isAudio, true),
-          });
-        }
-      }
+      const hasNativePaths = items.every((item) => Boolean(item.path ?? resolveHistoryEntryPath(item.id)));
+      if (hasNativePaths) {
+        activeTauriMode = true;
+        onProgress({
+          status: 'resolving',
+          jobIndex: 0,
+          totalJobs: items.length,
+          fileName: items[0].title,
+          targetFormat,
+          progress: 0,
+          message: 'Buscando FFmpeg en el sistema...',
+          failed: [],
+          warnings: [],
+          completed: 0,
+        });
 
-      if (nativeJobs.length > 0) {
-        let nativeAvailable = nativeFfmpegChecked;
-        if (nativeAvailable === null) {
+        let status = await getFfmpegStatus();
+        if (cancelled) return;
+
+        if (!status.hasRequiredEncoders) {
+          const { listen } = await import('@tauri-apps/api/event');
+          const unlistenDl = await listen<NativeFfmpegDownloadPayload>(
+            'velox://ffmpeg-download-progress',
+            (ev) => {
+              if (cancelled) return;
+              const p = ev.payload;
+              onProgress({
+                status: 'downloading',
+                engineUsed: 'cached',
+                jobIndex: 0,
+                totalJobs: items.length,
+                fileName: items[0].title,
+                targetFormat,
+                progress: p.progress,
+                downloadedBytes: p.downloadedBytes,
+                totalBytes: p.totalBytes,
+                message: p.message || 'Descargando FFmpeg mínimo...',
+                failed: [],
+                warnings: [],
+                completed: 0,
+              });
+            },
+          );
+
           try {
-            nativeAvailable = await invoke<boolean>('ffmpeg_is_available');
-          } catch {
-            nativeAvailable = false;
+            status = await invoke<FfmpegSourceStatus>('ffmpeg_ensure_binary');
+          } catch (dlErr) {
+            if (cancelled) {
+              unlistenDl();
+              return;
+            }
+            const reason = dlErr instanceof Error ? dlErr.message : String(dlErr);
+            fallbackWarnings.push(`Usando respaldo web (FFmpeg WASM): ${reason}`);
+            status = {
+              kind: 'missing',
+              path: null,
+              version: null,
+              hasRequiredEncoders: false,
+              missingEncoders: [],
+            };
+          } finally {
+            unlistenDl();
           }
-          nativeFfmpegChecked = nativeAvailable;
         }
 
-        if (nativeAvailable) {
+        if (cancelled) return;
+
+        if (status.hasRequiredEncoders) {
           const [{ open: openDialog }, { listen }] = await Promise.all([
             import('@tauri-apps/plugin-dialog'),
             import('@tauri-apps/api/event'),
           ]);
+
           const pickedDir = await openDialog({
             directory: true,
             multiple: false,
@@ -222,21 +448,70 @@ export function startConversionBatch(
           if (!pickedDir || typeof pickedDir !== 'string') {
             onProgress({
               status: 'cancelled',
+              engineUsed: status.kind,
               jobIndex: 0,
-              totalJobs: nativeJobs.length,
-              fileName: nativeJobs[0].fileName,
+              totalJobs: items.length,
+              fileName: items[0].title,
               targetFormat,
               progress: 0,
               message: 'Conversión cancelada.',
               failed: [],
+              warnings: [],
               completed: 0,
             });
             return;
           }
 
-          activeTauriMode = true;
+          // Build job requests with fresh native probe for accurate cover art & metadata handling.
+          const nativeJobs: NativeFfmpegJobRequest[] = [];
+          const jobWarnings: string[] = [];
+
+          for (const item of items) {
+            const nativePath = item.path ?? resolveHistoryEntryPath(item.id);
+            if (!nativePath) continue;
+
+            let probe = item.probe ?? null;
+            if (!probe) {
+              try {
+                const stderr = await invoke<string>('ffmpeg_probe', { inputPath: nativePath });
+                probe = parseFfmpegProbeStderr(stderr);
+              } catch {
+                probe = null;
+              }
+            }
+
+            if (targetFormat === 'wav' && probe?.hasCoverArt) {
+              jobWarnings.push(
+                options.extractCoverOnWav
+                  ? `${item.title}: WAV no admite carátulas embebidas; se guardará aparte.`
+                  : `${item.title}: WAV no admite carátulas embebidas (solo metadatos de texto).`,
+              );
+            }
+
+            const shouldExtractCover =
+              targetFormat === 'wav' &&
+              options.extractCoverOnWav &&
+              Boolean(probe?.hasCoverArt) &&
+              probe?.coverArtStreamIndex !== undefined;
+
+            nativeJobs.push({
+              inputPath: nativePath,
+              fileName: item.title,
+              outputFilename: buildOutputFilename(item.title, targetFormat),
+              targetFormat,
+              codecArgs: buildFfmpegCodecArgs(targetFormat, item.isAudio, true, options, probe),
+              durationSecs: probe?.durationSecs ?? null,
+              coverOutputFilename: shouldExtractCover
+                ? buildCoverFilename(item.title, probe?.coverArtCodec)
+                : null,
+              coverStreamIndex: shouldExtractCover ? probe!.coverArtStreamIndex! : null,
+              coverCodec: shouldExtractCover ? (probe?.coverArtCodec ?? null) : null,
+            });
+          }
+
           onProgress({
             status: 'converting',
+            engineUsed: status.kind,
             jobIndex: 0,
             totalJobs: nativeJobs.length,
             fileName: nativeJobs[0].fileName,
@@ -244,11 +519,13 @@ export function startConversionBatch(
             progress: 0,
             outputDir: pickedDir,
             failed: [],
+            warnings: jobWarnings,
             completed: 0,
           });
 
           let latestCompleted = 0;
           let lastJobIndex = 0;
+          const liveWarnings = [...jobWarnings];
           const shouldEmit = createProgressGate();
           const unlisten = await listen<NativeFfmpegProgressPayload>(
             'velox://ffmpeg-progress',
@@ -258,6 +535,9 @@ export function startConversionBatch(
               if (isJobDone) {
                 latestCompleted += 1;
               }
+              if (p.warning) {
+                liveWarnings.push(p.warning);
+              }
               const jobChanged = p.jobIndex !== lastJobIndex;
               lastJobIndex = p.jobIndex;
               if (!shouldEmit(p.progress, isJobDone || jobChanged)) {
@@ -265,6 +545,7 @@ export function startConversionBatch(
               }
               onProgress({
                 status: 'converting',
+                engineUsed: status.kind,
                 jobIndex: p.jobIndex,
                 totalJobs: p.totalJobs,
                 fileName: p.fileName,
@@ -272,6 +553,7 @@ export function startConversionBatch(
                 progress: p.progress,
                 outputDir: pickedDir,
                 failed: [],
+                warnings: [...liveWarnings],
                 completed: latestCompleted,
               });
             },
@@ -283,9 +565,12 @@ export function startConversionBatch(
               outputDir: pickedDir,
             });
 
+            const allWarnings = [...jobWarnings, ...result.warnings];
+
             if (result.cancelled || cancelled) {
               onProgress({
                 status: 'cancelled',
+                engineUsed: status.kind,
                 jobIndex: result.completed,
                 totalJobs: nativeJobs.length,
                 fileName: '',
@@ -294,11 +579,13 @@ export function startConversionBatch(
                 outputDir: pickedDir,
                 message: 'Conversión cancelada.',
                 failed: result.failed,
+                warnings: allWarnings,
                 completed: result.completed,
               });
             } else if (result.completed === 0 && result.failed.length > 0) {
               onProgress({
                 status: 'error',
+                engineUsed: status.kind,
                 jobIndex: nativeJobs.length - 1,
                 totalJobs: nativeJobs.length,
                 fileName: nativeJobs[nativeJobs.length - 1].fileName,
@@ -307,11 +594,13 @@ export function startConversionBatch(
                 outputDir: pickedDir,
                 message: result.failed[0],
                 failed: result.failed,
+                warnings: allWarnings,
                 completed: 0,
               });
             } else {
               onProgress({
                 status: 'done',
+                engineUsed: status.kind,
                 jobIndex: nativeJobs.length - 1,
                 totalJobs: nativeJobs.length,
                 fileName: nativeJobs[nativeJobs.length - 1].fileName,
@@ -325,12 +614,14 @@ export function startConversionBatch(
                       ? 'Archivo guardado correctamente'
                       : `${result.completed} archivos guardados`,
                 failed: result.failed,
+                warnings: allWarnings,
                 completed: result.completed,
               });
             }
           } catch (err) {
             onProgress({
               status: 'error',
+              engineUsed: status.kind,
               jobIndex: 0,
               totalJobs: nativeJobs.length,
               fileName: nativeJobs[0].fileName,
@@ -339,6 +630,7 @@ export function startConversionBatch(
               outputDir: pickedDir,
               message: err instanceof Error ? err.message : String(err),
               failed: [String(err)],
+              warnings: jobWarnings,
               completed: 0,
             });
           } finally {
@@ -347,18 +639,21 @@ export function startConversionBatch(
           return;
         }
       }
+      activeTauriMode = false;
     }
 
-    // Web / fallback path using @ffmpeg/ffmpeg (WASM)
+    // Tier 3 (last resort / Web): Load @ffmpeg/core dynamically from CDN under demand (0 bytes bundled!)
     onProgress({
       status: 'loading',
+      engineUsed: 'wasm',
       jobIndex: 0,
       totalJobs: items.length,
       fileName: items[0].title,
       targetFormat,
       progress: 0,
-      message: 'Cargando motor FFmpeg...',
+      message: 'Cargando motor FFmpeg bajo demanda...',
       failed: [],
+      warnings: [...fallbackWarnings],
       completed: 0,
     });
 
@@ -369,6 +664,7 @@ export function startConversionBatch(
       if (cancelled) return;
       onProgress({
         status: 'error',
+        engineUsed: 'wasm',
         jobIndex: 0,
         totalJobs: items.length,
         fileName: items[0].title,
@@ -376,6 +672,7 @@ export function startConversionBatch(
         progress: 0,
         message: `No se pudo iniciar FFmpeg: ${err instanceof Error ? err.message : String(err)}`,
         failed: ['Error de inicialización'],
+        warnings: [...fallbackWarnings],
         completed: 0,
       });
       return;
@@ -387,12 +684,14 @@ export function startConversionBatch(
     const hasFileItem = items.some((it) => Boolean(it.file));
     const ffmpegFsMod = hasFileItem ? await import('@ffmpeg/ffmpeg') : null;
     const failed: string[] = [];
+    const warnings: string[] = [...fallbackWarnings];
     let completed = 0;
 
     for (let i = 0; i < items.length; i++) {
       if (cancelled) {
         onProgress({
           status: 'cancelled',
+          engineUsed: 'wasm',
           jobIndex: i,
           totalJobs: items.length,
           fileName: items[i].title,
@@ -400,6 +699,7 @@ export function startConversionBatch(
           progress: 0,
           message: 'Conversión cancelada.',
           failed,
+          warnings: [...warnings],
           completed,
         });
         return;
@@ -418,17 +718,20 @@ export function startConversionBatch(
       let usedWorkerFs = false;
       const outFilename = buildOutputFilename(item.title, targetFormat);
       const outMemName = `velox_out_${i}.${fmt.extension}`;
+      let coverOutMemName: string | null = null;
       const failedSnapshot = [...failed];
       const shouldEmit = createProgressGate();
 
       onProgress({
         status: 'converting',
+        engineUsed: 'wasm',
         jobIndex: i,
         totalJobs: items.length,
         fileName: item.title,
         targetFormat,
         progress: 0,
         failed: failedSnapshot,
+        warnings: [...warnings],
         completed,
       });
 
@@ -438,12 +741,14 @@ export function startConversionBatch(
         if (!shouldEmit(clamped)) return;
         onProgress({
           status: 'converting',
+          engineUsed: 'wasm',
           jobIndex: i,
           totalJobs: items.length,
           fileName: item.title,
           targetFormat,
           progress: clamped,
           failed: failedSnapshot,
+          warnings: [...warnings],
           completed,
         });
       };
@@ -468,7 +773,26 @@ export function startConversionBatch(
           if (cancelled) break;
           await ffmpeg.writeFile(inMemName, data);
         }
-        const args = buildFfmpegArgs(inMemName, outMemName, targetFormat, item.isAudio);
+
+        const probe = (await probeWithWasm(ffmpeg, inMemName)) ?? item.probe ?? null;
+
+        if (targetFormat === 'wav' && probe?.hasCoverArt) {
+          warnings.push(
+            options.extractCoverOnWav
+              ? `${item.title}: WAV no admite carátulas embebidas; se descargará aparte.`
+              : `${item.title}: WAV no admite carátulas embebidas (solo metadatos de texto).`,
+          );
+        }
+
+        const args = buildFfmpegArgs(
+          inMemName,
+          outMemName,
+          targetFormat,
+          item.isAudio,
+          false,
+          options,
+          probe,
+        );
         const exitCode = await ffmpeg.exec(args);
         if (cancelled) break;
         if (exitCode !== 0) {
@@ -481,11 +805,40 @@ export function startConversionBatch(
           const encoded = new TextEncoder().encode(outData);
           triggerBrowserDownload(encoded, outFilename, fmt.mimeType);
         }
+
+        if (
+          targetFormat === 'wav' &&
+          options.extractCoverOnWav &&
+          probe?.hasCoverArt &&
+          probe.coverArtStreamIndex !== undefined
+        ) {
+          const coverFilename = buildCoverFilename(item.title, probe.coverArtCodec);
+          const coverExt = coverFilename.endsWith('.png') ? 'png' : 'jpg';
+          coverOutMemName = `velox_cover_${i}.${coverExt}`;
+          const coverArgs = buildCoverExtractArgs(
+            inMemName,
+            coverOutMemName,
+            probe.coverArtStreamIndex,
+            probe.coverArtCodec,
+          );
+          const coverCode = await ffmpeg.exec(coverArgs);
+          if (coverCode === 0) {
+            const coverBytes = await ffmpeg.readFile(coverOutMemName);
+            const coverMime = coverExt === 'png' ? 'image/png' : 'image/jpeg';
+            if (coverBytes instanceof Uint8Array) {
+              triggerBrowserDownload(coverBytes, coverFilename, coverMime);
+            }
+          } else {
+            warnings.push(`${item.title}: no se pudo extraer la carátula aparte.`);
+          }
+        }
+
         completed += 1;
       } catch (err) {
         if (cancelled) {
           onProgress({
             status: 'cancelled',
+            engineUsed: 'wasm',
             jobIndex: i,
             totalJobs: items.length,
             fileName: item.title,
@@ -493,6 +846,7 @@ export function startConversionBatch(
             progress: 0,
             message: 'Conversión cancelada.',
             failed,
+            warnings: [...warnings],
             completed,
           });
           return;
@@ -508,6 +862,9 @@ export function startConversionBatch(
             await ffmpeg.deleteFile(inMemName).catch(() => {});
           }
           await ffmpeg.deleteFile(outMemName).catch(() => {});
+          if (coverOutMemName) {
+            await ffmpeg.deleteFile(coverOutMemName).catch(() => {});
+          }
         }
       }
     }
@@ -515,6 +872,7 @@ export function startConversionBatch(
     if (cancelled) {
       onProgress({
         status: 'cancelled',
+        engineUsed: 'wasm',
         jobIndex: completed,
         totalJobs: items.length,
         fileName: '',
@@ -522,6 +880,7 @@ export function startConversionBatch(
         progress: 0,
         message: 'Conversión cancelada.',
         failed,
+        warnings: [...warnings],
         completed,
       });
       return;
@@ -530,6 +889,7 @@ export function startConversionBatch(
     if (completed === 0 && failed.length > 0) {
       onProgress({
         status: 'error',
+        engineUsed: 'wasm',
         jobIndex: items.length - 1,
         totalJobs: items.length,
         fileName: items[items.length - 1].title,
@@ -537,6 +897,7 @@ export function startConversionBatch(
         progress: 0,
         message: failed[0],
         failed,
+        warnings: [...warnings],
         completed: 0,
       });
       return;
@@ -544,6 +905,7 @@ export function startConversionBatch(
 
     onProgress({
       status: 'done',
+      engineUsed: 'wasm',
       jobIndex: items.length - 1,
       totalJobs: items.length,
       fileName: items[items.length - 1].title,
@@ -556,6 +918,7 @@ export function startConversionBatch(
             ? 'Conversión completada'
             : `${completed} archivos convertidos`,
       failed,
+      warnings: [...warnings],
       completed,
     });
   })();

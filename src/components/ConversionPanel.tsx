@@ -1,3 +1,4 @@
+import { formatBytes } from '../converter';
 import type { ConversionProgressState } from '../ffmpegRunner';
 import { CheckIcon, CloseIcon, ConvertIcon } from './Icons';
 
@@ -12,12 +13,20 @@ export function ConversionPanel({
   onCancel,
   onDismiss,
 }: ConversionPanelProps) {
-  const isRunning = state.status === 'loading' || state.status === 'converting';
+  const isRunning =
+    state.status === 'resolving' ||
+    state.status === 'downloading' ||
+    state.status === 'loading' ||
+    state.status === 'converting';
   const pct = Math.round(Math.max(0, Math.min(1, state.progress)) * 100);
-  const currentNum = Math.min(state.totalJobs, state.jobIndex + 1);
+  const currentNum = Math.min(Math.max(1, state.totalJobs), state.jobIndex + 1);
 
   const statusText = (() => {
     switch (state.status) {
+      case 'resolving':
+        return state.message || 'Buscando FFmpeg…';
+      case 'downloading':
+        return state.message || 'Descargando FFmpeg mínimo…';
       case 'loading':
         return state.message || 'Cargando motor FFmpeg…';
       case 'converting':
@@ -43,6 +52,19 @@ export function ConversionPanel({
     return <ConvertIcon className="size-4 shrink-0 text-sky-400" />;
   })();
 
+  const engineSuffix = (() => {
+    if (!state.engineUsed) return null;
+    if (state.engineUsed === 'system') return 'Sistema';
+    if (state.engineUsed === 'cached') return 'Mínimo local';
+    if (state.engineUsed === 'wasm') return 'Web';
+    return null;
+  })();
+
+  const progressWidth = (() => {
+    if (state.status === 'resolving' || state.status === 'loading') return 15;
+    return Math.max(4, pct);
+  })();
+
   return (
     <section
       aria-label="Progreso de conversión FFmpeg"
@@ -60,22 +82,46 @@ export function ConversionPanel({
         </span>
       </div>
 
-      {state.fileName && (
+      {state.fileName && state.status !== 'downloading' && (
         <p className="mt-1.5 text-micro text-ink-soft truncate">{state.fileName}</p>
+      )}
+
+      {state.status === 'downloading' && state.downloadedBytes !== undefined && (
+        <p className="mt-1.5 font-mono text-tiny text-ink-soft tabular-nums">
+          {formatBytes(state.downloadedBytes)}
+          {state.totalBytes && state.totalBytes > 0 ? ` / ${formatBytes(state.totalBytes)}` : ''}
+        </p>
       )}
 
       {isRunning && (
         <div className="mt-3 h-1.5 w-full rounded-full bg-track overflow-hidden">
           <div
             className="h-full rounded-full bg-sky-400 transition-[width] duration-150"
-            style={{ width: `${state.status === 'loading' ? 15 : Math.max(4, pct)}%` }}
+            style={{ width: `${progressWidth}%` }}
           />
         </div>
       )}
 
+      {engineSuffix && (
+        <p className="mt-2 text-tiny text-ink-subtle">Motor: {engineSuffix}</p>
+      )}
+
       {state.outputDir && state.status === 'done' && (
-        <p className="mt-1.5 text-tiny text-ink-subtle truncate">
+        <p className="mt-1 text-tiny text-ink-subtle truncate">
           Carpeta: {state.outputDir}
+        </p>
+      )}
+
+      {state.warnings.length > 0 && (
+        <p className="mt-2 text-tiny text-amber-300 leading-snug">
+          {state.warnings[0]}
+          {state.warnings.length > 1 ? ` (+${state.warnings.length - 1})` : ''}
+        </p>
+      )}
+
+      {state.failed.length > 0 && state.status !== 'error' && (
+        <p className="mt-1.5 text-tiny text-rose-300 leading-snug truncate">
+          {state.failed[0]}
         </p>
       )}
 
@@ -84,7 +130,7 @@ export function ConversionPanel({
           <button
             type="button"
             onClick={onCancel}
-            className="px-3.5 py-1.5 rounded-lg text-caption font-medium text-ink-btn hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="px-3.5 py-1.5 rounded-lg text-caption font-medium text-ink-btn hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             Cancelar
           </button>
@@ -92,7 +138,7 @@ export function ConversionPanel({
           <button
             type="button"
             onClick={onDismiss}
-            className="px-3.5 py-1.5 rounded-lg text-caption font-semibold bg-white/10 text-ink-primary hover:bg-white/16 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="px-3.5 py-1.5 rounded-lg text-caption font-semibold bg-white/10 text-ink-primary hover:bg-white/16 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             Cerrar
           </button>

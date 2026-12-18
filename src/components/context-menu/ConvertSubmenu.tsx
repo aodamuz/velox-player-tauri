@@ -18,6 +18,7 @@ interface ConvertSubmenuProps {
   onPointerLeave: (e: TargetedPointerEvent<HTMLDivElement>) => void;
   onOpen: () => void;
   onSelectFormat: (format: ConversionFormatId) => void;
+  onPickOtherFile: () => void;
 }
 
 export function ConvertSubmenu({
@@ -30,35 +31,24 @@ export function ConvertSubmenu({
   onPointerLeave,
   onOpen,
   onSelectFormat,
+  onPickOtherFile,
 }: ConvertSubmenuProps) {
   const formatGroups = useMemo(() => groupConversionFormats(formats), [formats]);
-  const canConvert = formatGroups.length > 0;
-  const isOpen = canConvert && open;
+  const isOpen = open;
 
   return (
     <div
       className="relative"
-      onPointerEnter={(e) => {
-        if (canConvert) onPointerEnter(e);
-      }}
-      onPointerLeave={(e) => {
-        if (canConvert) onPointerLeave(e);
-      }}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
     >
       <button
         type="button"
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={isOpen}
-        disabled={!canConvert}
-        onClick={() => {
-          if (canConvert) onOpen();
-        }}
-        className={`w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${
-          canConvert
-            ? 'hover:bg-white/8 hover:text-white text-ink-primary'
-            : 'text-ink-subtle/60 cursor-not-allowed'
-        }`}
+        onClick={onOpen}
+        className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors whitespace-nowrap hover:bg-white/8 hover:text-white text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
       >
         <span className="flex items-center gap-2.5 min-w-0">
           <ConvertIcon className="size-4 shrink-0 text-sky-400" />
@@ -76,7 +66,7 @@ export function ConvertSubmenu({
           <div
             role="menu"
             aria-label="Formatos de conversión"
-            className="w-46 max-h-[min(20rem,calc(100vh-16px))] overflow-y-auto velox-scroll rounded-xl bg-surface border border-border-strong shadow-2xl py-1.5"
+            className="w-48 max-h-[min(20rem,calc(100vh-16px))] overflow-y-auto velox-scroll rounded-xl bg-surface border border-border-strong shadow-2xl py-1.5"
           >
             {formatGroups.map((group, idx) => (
               <FormatGroupSection
@@ -86,6 +76,16 @@ export function ConvertSubmenu({
                 onSelectFormat={onSelectFormat}
               />
             ))}
+            <div className={formatGroups.length > 0 ? 'mt-1 pt-1 border-t border-border-subtle' : ''}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={onPickOtherFile}
+                className="w-full px-3.5 py-1.5 flex items-center justify-between text-left text-label text-sky-300 hover:bg-white/8 hover:text-sky-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
+              >
+                <span>Elegir otro archivo…</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

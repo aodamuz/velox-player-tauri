@@ -96,6 +96,18 @@ export async function openNativeMediaDialog(): Promise<string[] | null> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
+export async function openNativeAnyFileDialog(): Promise<string[] | null> {
+  if (!isTauri()) return null;
+  const { open: openDialog } = await import('@tauri-apps/plugin-dialog');
+  const selected = await openDialog({
+    multiple: true,
+    directory: false,
+    title: 'Seleccionar archivo(s) para convertir',
+  });
+  if (!selected) return null;
+  return Array.isArray(selected) ? selected : [selected];
+}
+
 export function resolveWebMediaUrl(path: string): string {
   return isTauri() ? convertFileSrc(path) : path;
 }

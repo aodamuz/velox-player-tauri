@@ -1,13 +1,14 @@
 import type { TargetedMouseEvent } from 'preact';
 import veloxLogo from '../assets/logo.webp';
 import type { HistoryEntry } from '../storage';
-import { CheckIcon, FilmIcon, FolderOpenIcon, MusicNoteIcon, TrashIcon } from './Icons';
+import { CheckIcon, ConvertIcon, FilmIcon, FolderOpenIcon, MusicNoteIcon, TrashIcon } from './Icons';
 
 interface EmptyStageProps {
   history: HistoryEntry[];
   selectedIds: Set<string>;
   showFloatingHistoryButton?: boolean;
   onOpenFile: () => void;
+  onConvertFile: () => void;
   onSelectHistory: (entry: HistoryEntry) => void;
   onToggleSelected: (id: string) => void;
   onClearSelection: () => void;
@@ -22,6 +23,7 @@ export function EmptyStage({
   selectedIds,
   showFloatingHistoryButton = false,
   onOpenFile,
+  onConvertFile,
   onSelectHistory,
   onToggleSelected,
   onClearSelection,
@@ -73,6 +75,15 @@ export function EmptyStage({
           >
             <FolderOpenIcon className="size-4" />
             <span>Abrir archivo…</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onConvertFile}
+            className="inline-flex items-center gap-2 min-h-10.5 rounded-xl bg-white/[0.06] border border-border-strong px-4 py-2.5 text-label font-medium text-ink-primary transition-colors duration-75 hover:bg-white/[0.11] hover:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          >
+            <ConvertIcon className="size-4 text-sky-400" />
+            <span>Convertir archivo…</span>
           </button>
 
           {history.length > 0 && (

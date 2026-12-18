@@ -34,6 +34,7 @@ export function ContextMenu({
   onClearHistory,
   onClearSelection,
   onConvert,
+  onOpenConvertFile,
   onSelectVisualizerMode,
   onSelectVisualizerPalette,
   onSelectVisualizerSensitivity,
@@ -142,6 +143,7 @@ export function ContextMenu({
         onClearHistory={onClearHistory}
         onClearSelection={onClearSelection}
         onConvert={onConvert}
+        onOpenConvertFile={onOpenConvertFile}
         onSelectVisualizerMode={onSelectVisualizerMode}
         onSelectVisualizerPalette={onSelectVisualizerPalette}
         onSelectVisualizerSensitivity={onSelectVisualizerSensitivity}

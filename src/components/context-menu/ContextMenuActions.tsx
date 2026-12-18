@@ -39,6 +39,7 @@ interface ContextMenuActionsProps {
   onClearHistory: () => void;
   onClearSelection: () => void;
   onConvert: (items: ResolvedContextTarget['items'], format: ConversionFormatId) => void;
+  onOpenConvertFile: () => void;
   onSelectVisualizerMode: (mode: VisualizerMode) => void;
   onSelectVisualizerPalette: (palette: PaletteId) => void;
   onSelectVisualizerSensitivity: (sensitivity: SensitivityId) => void;
@@ -69,6 +70,7 @@ export function ContextMenuActions({
   onClearHistory,
   onClearSelection,
   onConvert,
+  onOpenConvertFile,
   onSelectVisualizerMode,
   onSelectVisualizerPalette,
   onSelectVisualizerSensitivity,
@@ -210,6 +212,7 @@ export function ContextMenuActions({
         onPointerLeave={(e) => handleSubmenuLeave('convert', e.pointerType)}
         onOpen={() => handleSubmenuToggle('convert', true)}
         onSelectFormat={(formatId) => onRunAndClose(() => onConvert(target.items, formatId))}
+        onPickOtherFile={() => onRunAndClose(onOpenConvertFile)}
       />
 
       {canClearSelection && (

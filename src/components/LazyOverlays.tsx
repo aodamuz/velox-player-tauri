@@ -6,6 +6,7 @@ import type { ContextMenuProps } from './ContextMenu';
 type PlayerControlBarModule = typeof import('./PlayerControlBar');
 type HistoryDrawerModule = typeof import('./HistoryDrawer');
 type ConversionPanelModule = typeof import('./ConversionPanel');
+type ConversionDialogModule = typeof import('./ConversionDialog');
 
 function createLazyWrapper<P extends object>(
   loader: () => Promise<ComponentType<P>>,
@@ -64,6 +65,7 @@ function createLazyWrapper<P extends object>(
 type PlayerControlBarProps = Parameters<PlayerControlBarModule['PlayerControlBar']>[0];
 type HistoryDrawerProps = Parameters<HistoryDrawerModule['HistoryDrawer']>[0];
 type ConversionPanelProps = Parameters<ConversionPanelModule['ConversionPanel']>[0];
+type ConversionDialogProps = Parameters<ConversionDialogModule['ConversionDialog']>[0];
 
 const lazyControlBar = createLazyWrapper<PlayerControlBarProps>(() =>
   import('./PlayerControlBar').then((m) => m.PlayerControlBar),
@@ -77,6 +79,9 @@ const lazyContextMenu = createLazyWrapper<ContextMenuProps>(() =>
 const lazyConversionPanel = createLazyWrapper<ConversionPanelProps>(() =>
   import('./ConversionPanel').then((m) => m.ConversionPanel),
 );
+const lazyConversionDialog = createLazyWrapper<ConversionDialogProps>(() =>
+  import('./ConversionDialog').then((m) => m.ConversionDialog),
+);
 const lazyConfirmDialog = createLazyWrapper<ConfirmDialogProps>(() =>
   import('./ConfirmDialog').then((m) => m.ConfirmDialog),
 );
@@ -85,6 +90,7 @@ export const LazyPlayerControlBar = lazyControlBar.Component;
 export const LazyHistoryDrawer = lazyHistoryDrawer.Component;
 export const LazyContextMenu = lazyContextMenu.Component;
 export const LazyConversionPanel = lazyConversionPanel.Component;
+export const LazyConversionDialog = lazyConversionDialog.Component;
 export const LazyConfirmDialog = lazyConfirmDialog.Component;
 
 export function preloadPlayerOverlays(): void {

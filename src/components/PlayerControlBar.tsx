@@ -5,6 +5,7 @@ import type { PlayerAction } from '../shortcuts';
 import { formatDuration } from '../shortcuts';
 import {
   CompressorIcon,
+  ConvertIcon,
   ExitFullscreenIcon,
   FolderOpenIcon,
   FullscreenIcon,
@@ -40,6 +41,7 @@ interface PlayerControlBarProps {
   onVolumeAtClientX: (clientX: number, cachedRect?: DOMRect | null) => void;
   onAction: (action: PlayerAction) => void;
   onCycleSpeed: () => void;
+  onOpenConverter: () => void;
 }
 
 function formatSpeed(speed: number): string {
@@ -79,6 +81,7 @@ export function PlayerControlBar({
   onVolumeAtClientX,
   onAction,
   onCycleSpeed,
+  onOpenConverter,
 }: PlayerControlBarProps) {
   const volRectRef = useRef<DOMRect | null>(null);
   const volRatio = muted ? 0 : Math.min(1, Math.max(0, volume));
@@ -248,6 +251,13 @@ export function PlayerControlBar({
             onClick={() => onAction({ type: 'ToggleLoop' })}
           >
             <LoopIcon />
+          </ControlButton>
+
+          <ControlButton
+            tooltip="Convertir archivo"
+            onClick={onOpenConverter}
+          >
+            <ConvertIcon className="size-4.5" />
           </ControlButton>
 
           <ControlButton
