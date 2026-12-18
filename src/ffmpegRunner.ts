@@ -28,6 +28,8 @@ export interface ConversionSourceItem {
 
 export type FfmpegEngineKind = 'system' | 'cached' | 'wasm' | 'missing';
 
+export type FfmpegDownloadVariant = 'minimal' | 'full';
+
 export interface FfmpegSourceStatus {
   kind: FfmpegEngineKind;
   path?: string | null;
@@ -330,6 +332,7 @@ export function startConversionBatch(
   targetFormat: ConversionFormatId,
   options: ConversionOptions = DEFAULT_CONVERSION_OPTIONS,
   onProgress: (state: ConversionProgressState) => void,
+  ffmpegVariant?: FfmpegDownloadVariant,
 ): ConversionController {
   let cancelled = false;
   let activeTauriMode = false;
@@ -386,6 +389,26 @@ export function startConversionBatch(
         if (cancelled) return;
 
         if (!status.hasRequiredEncoders) {
+          if (!ffmpegVariant) {
+            onProgress({
+              status: 'cancelled',
+              engineUsed: 'missing',
+              jobIndex: 0,
+              totalJobs: items.length,
+              fileName: items[0].title,
+              targetFormat,
+              progress: 0,
+              message:
+                'FFmpeg no está instalado. Elige descargar la versión precompilada mínima o la versión completa.',
+              failed: [],
+              warnings: [],
+              completed: 0,
+            });
+            return;
+          }
+
+          const variantLabel =
+            ffmpegVariant === 'full' ? 'FFmpeg completo' : 'FFmpeg precompilado (mínimo)';
           const { listen } = await import('@tauri-apps/api/event');
           const unlistenDl = await listen<NativeFfmpegDownloadPayload>(
             'velox://ffmpeg-download-progress',
@@ -402,7 +425,7 @@ export function startConversionBatch(
                 progress: p.progress,
                 downloadedBytes: p.downloadedBytes,
                 totalBytes: p.totalBytes,
-                message: p.message || 'Descargando FFmpeg mínimo...',
+                message: p.message || `Descargando ${variantLabel}...`,
                 failed: [],
                 warnings: [],
                 completed: 0,
@@ -411,21 +434,29 @@ export function startConversionBatch(
           );
 
           try {
-            status = await invoke<FfmpegSourceStatus>('ffmpeg_ensure_binary');
+            status = await invoke<FfmpegSourceStatus>('ffmpeg_ensure_binary', {
+              variant: ffmpegVariant,
+            });
           } catch (dlErr) {
             if (cancelled) {
               unlistenDl();
               return;
             }
             const reason = dlErr instanceof Error ? dlErr.message : String(dlErr);
-            fallbackWarnings.push(`Usando respaldo web (FFmpeg WASM): ${reason}`);
-            status = {
-              kind: 'missing',
-              path: null,
-              version: null,
-              hasRequiredEncoders: false,
-              missingEncoders: [],
-            };
+            onProgress({
+              status: 'error',
+              engineUsed: 'missing',
+              jobIndex: 0,
+              totalJobs: items.length,
+              fileName: items[0].title,
+              targetFormat,
+              progress: 0,
+              message: reason,
+              failed: [reason],
+              warnings: [],
+              completed: 0,
+            });
+            return;
           } finally {
             unlistenDl();
           }

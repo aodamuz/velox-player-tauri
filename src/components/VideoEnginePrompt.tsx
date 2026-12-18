@@ -1,0 +1,127 @@
+import { FilmIcon } from './Icons';
+
+export interface VideoEngineInstallState {
+  status: 'idle' | 'checking' | 'downloading' | 'extracting' | 'verifying' | 'done' | 'cancelled' | 'error';
+  downloadedBytes: number;
+  totalBytes: number;
+  progress: number;
+  message: string | null;
+}
+
+interface VideoEnginePromptProps {
+  title: string;
+  installState: VideoEngineInstallState;
+  onDownload: () => void;
+  onCancelDownload: () => void;
+  onCloseVideo: () => void;
+}
+
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function VideoEnginePrompt({
+  title,
+  installState,
+  onDownload,
+  onCancelDownload,
+  onCloseVideo,
+}: VideoEnginePromptProps) {
+  const isBusy =
+    installState.status === 'checking' ||
+    installState.status === 'downloading' ||
+    installState.status === 'extracting' ||
+    installState.status === 'verifying';
+  const percent = Math.round(Math.min(1, Math.max(0, installState.progress)) * 100);
+  const isError = installState.status === 'error';
+
+  return (
+    <section
+      aria-labelledby="velox-video-engine-title"
+      className="fixed inset-0 z-30 flex items-center justify-center p-6 bg-canvas"
+    >
+      <div className="w-full max-w-md rounded-2xl border border-border-strong bg-surface p-6 shadow-2xl space-y-5">
+        <div className="flex items-start gap-3.5">
+          <span className="size-10 rounded-xl bg-sky-400/12 border border-sky-400/30 text-sky-400 flex items-center justify-center shrink-0">
+            <FilmIcon className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <h2
+              id="velox-video-engine-title"
+              className="text-base font-semibold text-ink-bright leading-snug"
+            >
+              Motor de video 4K60 requerido
+            </h2>
+            <p className="mt-1 text-caption text-ink-soft truncate">{title}</p>
+          </div>
+        </div>
+
+        <p className="text-caption text-ink-time leading-relaxed">
+          En escritorio, Velox no reproduce video con HTML para garantizar fluidez real en 4K a 60fps.
+          Descarga el módulo externo <span className="font-mono text-ink-bright">libmpv-2.dll</span>{' '}
+          (pipeline <span className="font-mono text-sky-300">gpu-next + d3d11va</span>, ~30 MB comprimido).
+        </p>
+
+        {isBusy && (
+          <div className="space-y-2 rounded-xl border border-border-subtle bg-panel p-3.5">
+            <div className="flex items-center justify-between gap-2 text-micro">
+              <span className="text-ink-primary font-medium truncate">
+                {installState.message || 'Preparando descarga…'}
+              </span>
+              <span className="font-mono text-sky-300 tabular-nums shrink-0">{percent}%</span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-track overflow-hidden">
+              <div
+                className="h-full rounded-full bg-sky-400 transition-all duration-150"
+                style={{ width: `${Math.max(4, percent)}%` }}
+              />
+            </div>
+            {installState.totalBytes > 0 && (
+              <p className="font-mono text-tiny text-ink-subtle tabular-nums">
+                {formatMegabytes(installState.downloadedBytes)} / {formatMegabytes(installState.totalBytes)}
+              </p>
+            )}
+          </div>
+        )}
+
+        {isError && installState.message && (
+          <p
+            role="alert"
+            className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-micro text-rose-200 leading-relaxed break-words"
+          >
+            {installState.message}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {isBusy ? (
+            <button
+              type="button"
+              onClick={onCancelDownload}
+              className="px-4 py-2 rounded-lg border border-border-strong bg-panel text-caption font-medium text-ink-btn hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              Cancelar descarga
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onCloseVideo}
+                className="px-4 py-2 rounded-lg text-caption font-medium text-ink-btn hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={onDownload}
+                className="px-4 py-2 rounded-lg bg-white text-zinc-950 text-caption font-semibold hover:bg-sky-300 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                {isError ? 'Reintentar descarga' : 'Descargar libmpv'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -21,6 +21,7 @@ import {
 } from '../converter';
 import {
   type ConversionSourceItem,
+  type FfmpegDownloadVariant,
   type FfmpegSourceStatus,
   getFfmpegStatus,
   probeConversionSource,
@@ -38,6 +39,7 @@ interface ConversionDialogProps {
     sources: ConversionSourceItem[],
     format: ConversionFormatId,
     options: ConversionOptions,
+    ffmpegVariant?: FfmpegDownloadVariant,
   ) => void;
   onClose: () => void;
 }
@@ -58,6 +60,7 @@ export function ConversionDialog({
   const [options, setOptions] = useState<ConversionOptions>(() => loadConversionOptions());
   const [probes, setProbes] = useState<Record<string, ConversionSourceItem['probe']>>({});
   const [ffmpegStatus, setFfmpegStatus] = useState<FfmpegSourceStatus | null>(null);
+  const [downloadVariant, setDownloadVariant] = useState<FfmpegDownloadVariant>('minimal');
   const [isDragOver, setIsDragOver] = useState(false);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -143,14 +146,15 @@ export function ConversionDialog({
 
   if (!open) return null;
 
+  const needsFfmpegChoice = ffmpegStatus?.kind === 'missing';
   const canSubmit = enrichedSources.length > 0 && !validationError;
 
   const engineLabel = (() => {
     if (!ffmpegStatus) return 'Detectando motor…';
     if (ffmpegStatus.kind === 'system') return 'FFmpeg del sistema';
-    if (ffmpegStatus.kind === 'cached') return 'FFmpeg mínimo en caché';
+    if (ffmpegStatus.kind === 'cached') return 'FFmpeg en caché';
     if (ffmpegStatus.kind === 'wasm') return 'Motor web bajo demanda';
-    return 'Descarga mínima automática al convertir';
+    return 'FFmpeg no detectado';
   })();
 
   const handleDrop = (e: TargetedDragEvent<HTMLDivElement>) => {
@@ -165,7 +169,7 @@ export function ConversionDialog({
   const handleSubmit = () => {
     if (!canSubmit) return;
     saveConversionOptions(options);
-    onStart(enrichedSources, format, options);
+    onStart(enrichedSources, format, options, needsFfmpegChoice ? downloadVariant : undefined);
     onClose();
   };
 
@@ -217,6 +221,52 @@ export function ConversionDialog({
 
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto velox-scroll px-5 py-3.5 space-y-4">
+          {needsFfmpegChoice && (
+            <section
+              aria-label="FFmpeg requerido"
+              className="rounded-xl border border-amber-400/35 bg-amber-400/[0.07] px-3.5 py-3 space-y-2.5"
+            >
+              <p className="text-caption font-semibold text-amber-200 leading-snug">
+                FFmpeg no está instalado en este sistema
+              </p>
+              <p className="text-micro text-ink-soft leading-relaxed">
+                Velox Player no incluye FFmpeg dentro del ejecutable. Elige qué versión deseas descargar antes de convertir o pulsa Cancelar para no hacer nada.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={downloadVariant === 'minimal'}
+                  onClick={() => setDownloadVariant('minimal')}
+                  className={`rounded-lg px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    downloadVariant === 'minimal'
+                      ? 'bg-sky-400/18 text-white border border-sky-400/55'
+                      : 'bg-canvas/60 text-ink-soft hover:text-white border border-border-subtle'
+                  }`}
+                >
+                  <span className="block text-caption font-semibold">Precompilado mínimo</span>
+                  <span className="block text-tiny text-ink-subtle leading-tight">
+                    Solo lo necesario (MP3, WAV, MP4) · Recomendado
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={downloadVariant === 'full'}
+                  onClick={() => setDownloadVariant('full')}
+                  className={`rounded-lg px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    downloadVariant === 'full'
+                      ? 'bg-sky-400/18 text-white border border-sky-400/55'
+                      : 'bg-canvas/60 text-ink-soft hover:text-white border border-border-subtle'
+                  }`}
+                >
+                  <span className="block text-caption font-semibold">FFmpeg completo</span>
+                  <span className="block text-tiny text-ink-subtle leading-tight">
+                    Todos los códecs y filtros (BtbN GPL)
+                  </span>
+                </button>
+              </div>
+            </section>
+          )}
+
           {/* Source files queue */}
           <section aria-label="Archivos de entrada" className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -801,9 +851,13 @@ export function ConversionDialog({
                   : 'bg-white/12 text-ink-subtle cursor-not-allowed'
               }`}
             >
-              {enrichedSources.length > 1
-                ? `Convertir (${enrichedSources.length})`
-                : `Convertir a ${format.toUpperCase()}`}
+              {needsFfmpegChoice
+                ? downloadVariant === 'full'
+                  ? 'Descargar completo y convertir'
+                  : 'Descargar mínimo y convertir'
+                : enrichedSources.length > 1
+                  ? `Convertir (${enrichedSources.length})`
+                  : `Convertir a ${format.toUpperCase()}`}
             </button>
           </div>
         </footer>

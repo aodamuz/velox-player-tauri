@@ -4,7 +4,7 @@ Ultra-fast, minimal Windows audio & video player built with **Tauri v2**, **Prea
 
 ## Key Capabilities
 
-- **Hardware-Accelerated Engine (`libmpv` + Web fallback)**: Uses `libmpv-2.dll` (`vo=gpu`, `gpu-api=d3d11,opengl`, `hwdec=auto-safe`) on Windows for low-overhead decoding of MP4, MKV, WebM, MOV, AVI, FLAC, Opus, MP3, and more, with HTML5 + Web Audio fallback for web playback.
+- **Ultra-Lightweight Native Playback (`WebView2` + optional `libmpv-2.dll`)**: Zero bundled FFmpeg or `libmpv` DLLs inside the installer. Audio and WebView2-supported video (MP4/H.264/AAC, WebM/VP9/Opus, FLAC, MP3, WAV, etc.) play instantly via native WebView2 hardware acceleration. If an external `libmpv-2.dll` is present (via `MPV_LIBRARY_PATH`, alongside the executable, in `%LOCALAPPDATA%\com.veloxplayer.app\velox-mpv\`, or on `PATH`), Velox dynamically loads it on demand for extended formats (MKV, HEVC, AVI, etc.).
 - **Transparent 0 dB Smart Audio Compressor**: Broadband dynamic loudness normalizer + brickwall limiter (`dynaudnorm` + `alimiter` in `libmpv` / `DynamicsCompressorNode` in Web Audio) that boosts quiet tracks to a clean ceiling without coloring EQ or stereo balance.
 - **Zero-Overhead Preact UI**: Minimal Vite 8 + Oxc/Rolldown frontend bundle with DOM-ref 60fps audio equalizer (`scaleY` compositor transforms), zero-rerender seek tooltip, and persisted local playback state & Recent Files history drawer.
 - **System Tray & Single Instance**: Windows tray integration with optional background autostart, single-instance file routing, and Windows installers (`.exe` via NSIS and `.msi` via WiX).
@@ -47,11 +47,11 @@ pnpm install
 # Run frontend in browser (Vite dev server)
 pnpm dev
 
-# Run Windows desktop app (requires Rust MSVC 1.92+, libmpv-2.dll & mpv.lib in src-tauri/vendor/mpv/windows-x64 or LIBMPV_DIR)
+# Run Windows desktop app (no bundled libmpv-2.dll or mpv.lib required; optional at runtime)
 pnpm tauri dev
 
 # Build production Windows installers (.exe & .msi)
 pnpm tauri build
 ```
 
-On Windows CI (`.github/workflows/build.yml`), the workflow downloads and caches the latest `mpv-dev-x86_64` archive from `shinchiro/mpv-winbuild-cmake`, extracts `libmpv-2.dll`, generates the MSVC `mpv.lib` import library with `dumpbin` + `lib`, and bundles `libmpv-2.dll` directly alongside the app.
+On Windows CI (`.github/workflows/build.yml`), the workflow builds a pure, minimal Tauri binary without downloading or bundling `libmpv-2.dll` or FFmpeg. Installers stay compact (~3–5 MB), and startup never loads external media DLLs unless an optional `libmpv-2.dll` is installed by the user.

@@ -13,6 +13,14 @@ export interface MpvErrorPayload {
   source?: string;
 }
 
+export interface MpvDownloadProgressPayload {
+  status: 'checking' | 'downloading' | 'extracting' | 'verifying' | 'done' | 'cancelled' | 'error';
+  downloadedBytes: number;
+  totalBytes: number;
+  progress: number;
+  message?: string | null;
+}
+
 export const MEDIA_EXTENSIONS = [
   'mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'ogv', '3gp', 'mpeg', 'mpg', 'ts', 'flv',
   'mp3', 'flac', 'wav', 'aac', 'm4a', 'ogg', 'opus', 'wma', 'alac', 'weba',
@@ -144,7 +152,21 @@ export async function listenMpvError(cb: (payload: MpvErrorPayload) => void): Pr
   });
 }
 
+export async function listenMpvDownloadProgress(
+  cb: (payload: MpvDownloadProgressPayload) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<MpvDownloadProgressPayload>('velox://mpv-download-progress', (e) => {
+    if (e.payload && typeof e.payload.status === 'string') {
+      cb(e.payload);
+    }
+  });
+}
+
 export const mpvApi = {
+  ensureBinary: () => invoke<boolean>('mpv_ensure_binary'),
+  cancelDownload: () => invoke<void>('mpv_cancel_download'),
   load: (path: string, isVideo = true) => invoke<void>('mpv_load', { path, isVideo }),
   playPause: (play?: boolean) => invoke<void>('mpv_play_pause', { play: play ?? null }),
   seek: (seconds: number, relative: boolean) => invoke<void>('mpv_seek', { seconds, relative }),

@@ -1,14 +1,22 @@
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
-mod ffmpeg_converter;
+// --- Video Engine Module (4K60 native libmpv, loaded dynamically on demand) ---
+mod mpv_dyn;
+mod mpv_installer;
 mod mpv_player;
+
+// --- Conversion Engine Module (external FFmpeg, zero bytes bundled) ---
+mod ffmpeg_converter;
+
+// --- Desktop Shell Integration (Tray & Single Instance) ---
 mod tray;
 
 use ffmpeg_converter::{
     FfmpegState, ffmpeg_cancel, ffmpeg_convert_batch, ffmpeg_ensure_binary, ffmpeg_get_status,
     ffmpeg_is_available, ffmpeg_probe,
 };
+use mpv_installer::{MpvInstallState, mpv_cancel_download, mpv_ensure_binary};
 use mpv_player::{
     MpvState, VELOX_IDLE_BG, mpv_frame_step, mpv_init, mpv_is_available, mpv_load, mpv_play_pause,
     mpv_resize, mpv_seek, mpv_set_compressor, mpv_set_loop, mpv_set_speed, mpv_set_volume,
@@ -39,6 +47,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(PendingFiles(Mutex::new(initial_files)))
         .manage(MpvState::new())
+        .manage(MpvInstallState::new())
         .manage(FfmpegState::new())
         // On Windows, single-instance must be registered before all other plugins.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -110,7 +119,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             take_pending_files,
+            // Video engine (native libmpv 4K60)
             mpv_is_available,
+            mpv_ensure_binary,
+            mpv_cancel_download,
             mpv_init,
             mpv_resize,
             mpv_load,
@@ -122,6 +134,7 @@ pub fn run() {
             mpv_set_loop,
             mpv_set_compressor,
             mpv_stop,
+            // Conversion engine (external FFmpeg)
             ffmpeg_is_available,
             ffmpeg_get_status,
             ffmpeg_ensure_binary,

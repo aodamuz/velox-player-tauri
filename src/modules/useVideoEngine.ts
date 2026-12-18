@@ -1,0 +1,343 @@
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import type { RefObject } from 'preact';
+import type { VideoEngineInstallState } from '../components/VideoEnginePrompt';
+import {
+  detectMpvBackend,
+  listenMpvDownloadProgress,
+  listenMpvError,
+  listenMpvState,
+  mpvApi,
+} from '../mediaEngine';
+import type { PlaybackClock } from '../playbackClock';
+import {
+  formatErrorDetail,
+  isFatalMpvInitError,
+  shouldShutdownMpv,
+} from '../playerState';
+import type { MediaItem } from '../playlist';
+
+const IDLE_INSTALL_STATE: VideoEngineInstallState = {
+  status: 'idle',
+  downloadedBytes: 0,
+  totalBytes: 0,
+  progress: 0,
+  message: null,
+};
+
+export interface UseVideoEngineParams {
+  isDesktop: boolean;
+  playbackClockRef: RefObject<PlaybackClock | null>;
+  currentItem: MediaItem | null;
+  active: boolean;
+  volume: number;
+  muted: boolean;
+  speed: number;
+  looping: boolean;
+  compressorEnabled: boolean;
+  onPlayingChange: (playing: boolean) => void;
+  onEndReached: () => void;
+  onShowOsd: (text: string) => void;
+  onReportError: (title: string, err: unknown) => void;
+}
+
+/**
+ * Independent Desktop Video Engine (4K60 native libmpv: gpu-next + d3d11va).
+ * Loaded strictly on demand; never falls back to HTML <video> on Windows desktop.
+ */
+export function useVideoEngine({
+  isDesktop,
+  playbackClockRef,
+  currentItem,
+  active,
+  volume,
+  muted,
+  speed,
+  looping,
+  compressorEnabled,
+  onPlayingChange,
+  onEndReached,
+  onShowOsd,
+  onReportError,
+}: UseVideoEngineParams) {
+  const [mpvAvailable, setMpvAvailable] = useState<boolean>(false);
+  const [installState, setInstallState] = useState<VideoEngineInstallState>(IDLE_INSTALL_STATE);
+
+  const mpvAvailableRef = useRef<boolean>(false);
+  mpvAvailableRef.current = mpvAvailable;
+  const activeRef = useRef<boolean>(active);
+  activeRef.current = active;
+  const sessionActiveRef = useRef<boolean>(false);
+  const listenerUnlistenRef = useRef<(() => void) | null>(null);
+  const errorUnlistenRef = useRef<(() => void) | null>(null);
+  const listenerPromiseRef = useRef<Promise<void> | null>(null);
+  const latestRef = useRef({
+    volume,
+    muted,
+    speed,
+    looping,
+    compressorEnabled,
+    onPlayingChange,
+    onEndReached,
+    onReportError,
+  });
+  latestRef.current = {
+    volume,
+    muted,
+    speed,
+    looping,
+    compressorEnabled,
+    onPlayingChange,
+    onEndReached,
+    onReportError,
+  };
+
+  // Detect whether libmpv-2.dll exists on disk (without loading it into memory)
+  useEffect(() => {
+    if (!isDesktop) return;
+    let disposed = false;
+    void detectMpvBackend((err) => onReportError('Error al detectar libmpv', err)).then((ok) => {
+      if (disposed) return;
+      mpvAvailableRef.current = ok;
+      setMpvAvailable(ok);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [isDesktop, onReportError]);
+
+  // Listen to on-demand libmpv download progress events
+  useEffect(() => {
+    if (!isDesktop) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listenMpvDownloadProgress((payload) => {
+      setInstallState({
+        status: payload.status,
+        downloadedBytes: payload.downloadedBytes,
+        totalBytes: payload.totalBytes,
+        progress: payload.progress,
+        message: payload.message ?? null,
+      });
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isDesktop]);
+
+  // Cleanup event listeners on unmount
+  useEffect(() => {
+    return () => {
+      if (listenerUnlistenRef.current) {
+        listenerUnlistenRef.current();
+        listenerUnlistenRef.current = null;
+      }
+      if (errorUnlistenRef.current) {
+        errorUnlistenRef.current();
+        errorUnlistenRef.current = null;
+      }
+    };
+  }, []);
+
+  const ensureListeners = useCallback(async () => {
+    if (listenerUnlistenRef.current && errorUnlistenRef.current) return;
+    if (listenerPromiseRef.current) return listenerPromiseRef.current;
+
+    listenerPromiseRef.current = (async () => {
+      const unlistenState =
+        listenerUnlistenRef.current ??
+        (await listenMpvState((s) => {
+          if (!activeRef.current) return;
+          playbackClockRef.current?.set(s.currentTime, s.duration);
+          latestRef.current.onPlayingChange(s.isPlaying);
+          if (s.eofReached) {
+            latestRef.current.onPlayingChange(false);
+            latestRef.current.onEndReached();
+          }
+        }));
+      listenerUnlistenRef.current = unlistenState;
+
+      if (!errorUnlistenRef.current) {
+        errorUnlistenRef.current = await listenMpvError((payload) => {
+          if (!activeRef.current) return;
+          if (payload.source === 'window') {
+            latestRef.current.onReportError('Error de transparencia de ventana', payload.message);
+            return;
+          }
+          latestRef.current.onPlayingChange(false);
+          latestRef.current.onReportError('Error del motor libmpv', payload.message);
+        });
+      }
+    })().finally(() => {
+      listenerPromiseRef.current = null;
+    });
+
+    return listenerPromiseRef.current;
+  }, [playbackClockRef]);
+
+  // Toggle transparent webview strictly while libmpv actively renders video behind it
+  useEffect(() => {
+    document.documentElement.classList.toggle('velox-mpv-video', active);
+  }, [active]);
+
+  // Granular property sync while native video is active
+  useEffect(() => {
+    if (!active || !sessionActiveRef.current) return;
+    void mpvApi
+      .setVolume(volume, muted)
+      .catch((err) => onReportError('Error al ajustar volumen en libmpv', err));
+  }, [active, volume, muted, onReportError]);
+
+  useEffect(() => {
+    if (!active || !sessionActiveRef.current) return;
+    void mpvApi
+      .setSpeed(speed)
+      .catch((err) => onReportError('Error al ajustar velocidad en libmpv', err));
+  }, [active, speed, onReportError]);
+
+  useEffect(() => {
+    if (!active || !sessionActiveRef.current) return;
+    void mpvApi
+      .setLoop(looping)
+      .catch((err) => onReportError('Error al configurar repetición en libmpv', err));
+  }, [active, looping, onReportError]);
+
+  useEffect(() => {
+    if (!active || !sessionActiveRef.current) return;
+    void mpvApi
+      .setCompressor(compressorEnabled)
+      .catch((err) => onReportError('Error en nivelador de audio (libmpv)', err));
+  }, [active, compressorEnabled, onReportError]);
+
+  // Load desktop video exclusively in libmpv, or shut down libmpv cleanly when leaving video mode
+  useEffect(() => {
+    if (!active || !currentItem || !currentItem.path) {
+      if (shouldShutdownMpv(sessionActiveRef.current, false)) {
+        sessionActiveRef.current = false;
+        void mpvApi
+          .stop()
+          .catch((err) => onReportError('Error al detener libmpv', err));
+        document.documentElement.classList.remove('velox-mpv-video');
+      }
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      await ensureListeners();
+      if (cancelled) return;
+      sessionActiveRef.current = true;
+      await mpvApi.load(currentItem.path!, true);
+      if (cancelled) return;
+      const latest = latestRef.current;
+      void mpvApi
+        .setVolume(latest.volume, latest.muted)
+        .catch((err) => onReportError('Error al ajustar volumen en libmpv', err));
+      void mpvApi
+        .setSpeed(latest.speed)
+        .catch((err) => onReportError('Error al ajustar velocidad en libmpv', err));
+      void mpvApi
+        .setLoop(latest.looping)
+        .catch((err) => onReportError('Error al configurar repetición en libmpv', err));
+      void mpvApi
+        .setCompressor(latest.compressorEnabled)
+        .catch((err) => onReportError('Error en nivelador de audio (libmpv)', err));
+    })().catch((err) => {
+      if (cancelled) return;
+      sessionActiveRef.current = false;
+      document.documentElement.classList.remove('velox-mpv-video');
+      onPlayingChange(false);
+
+      if (isFatalMpvInitError(err)) {
+        const msg = formatErrorDetail(err);
+        if (msg.includes('libmpv-2.dll not found')) {
+          mpvAvailableRef.current = false;
+          setMpvAvailable(false);
+          return;
+        }
+        showInitError(err);
+        return;
+      }
+
+      onShowOsd('Error de reproducción');
+      onReportError('Error de reproducción en libmpv', err);
+    });
+
+    function showInitError(err: unknown) {
+      onShowOsd('Error al iniciar libmpv');
+      onReportError('No se pudo inicializar el motor de video 4K60 (libmpv)', err);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, currentItem?.id, mpvAvailable]);
+
+  const stop = useCallback(() => {
+    document.documentElement.classList.remove('velox-mpv-video');
+    if (shouldShutdownMpv(sessionActiveRef.current, false)) {
+      sessionActiveRef.current = false;
+      void mpvApi
+        .stop()
+        .catch((err) => onReportError('Error al detener libmpv', err));
+    }
+  }, [onReportError]);
+
+  const installMpv = useCallback(async () => {
+    setInstallState({
+      status: 'checking',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      progress: 0,
+      message: 'Buscando última versión de libmpv…',
+    });
+    try {
+      const ok = await mpvApi.ensureBinary();
+      if (ok) {
+        mpvAvailableRef.current = true;
+        setMpvAvailable(true);
+        setInstallState(IDLE_INSTALL_STATE);
+        onShowOsd('Motor de video 4K60 instalado');
+      }
+    } catch (err) {
+      const detail = formatErrorDetail(err);
+      if (detail.toLowerCase().includes('cancelada')) {
+        setInstallState(IDLE_INSTALL_STATE);
+        return;
+      }
+      setInstallState({
+        status: 'error',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        progress: 0,
+        message: detail,
+      });
+    }
+  }, [onShowOsd]);
+
+  const cancelMpvInstall = useCallback(() => {
+    void mpvApi.cancelDownload().catch(() => {});
+  }, []);
+
+  const resetInstallState = useCallback(() => {
+    setInstallState(IDLE_INSTALL_STATE);
+  }, []);
+
+  return {
+    mpvAvailable,
+    mpvAvailableRef,
+    installState,
+    installMpv,
+    cancelMpvInstall,
+    resetInstallState,
+    stop,
+    api: mpvApi,
+  };
+}

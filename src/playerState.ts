@@ -42,6 +42,41 @@ export function shouldUseMpvForMedia(
   return true;
 }
 
+export type PlaybackBackend =
+  | 'idle'
+  | 'audio-html'
+  | 'video-mpv'
+  | 'video-needs-mpv'
+  | 'video-html-web';
+
+export function resolvePlaybackBackend(
+  isDesktop: boolean,
+  mpvAvailable: boolean,
+  item: { isAudio: boolean; path?: string; id?: string } | null,
+): PlaybackBackend {
+  if (!item) {
+    return 'idle';
+  }
+  if (item.isAudio) {
+    return 'audio-html';
+  }
+  if (isDesktop) {
+    if (mpvAvailable && item.path) {
+      return 'video-mpv';
+    }
+    return 'video-needs-mpv';
+  }
+  return 'video-html-web';
+}
+
+export function shouldBlockHtmlVideoOnDesktop(
+  isDesktop: boolean,
+  mpvAvailable: boolean,
+  item: { isAudio: boolean; path?: string } | null,
+): boolean {
+  return resolvePlaybackBackend(isDesktop, mpvAvailable, item) === 'video-needs-mpv';
+}
+
 export function shouldAllowMpvFallbackOnError(
   mpvAvailable: boolean,
   item: { isAudio: boolean; path?: string; id: string } | null,

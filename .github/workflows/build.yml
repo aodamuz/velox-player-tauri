@@ -107,111 +107,6 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - uses: step-security/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Resolve latest Windows x64 libmpv dev package
-        id: mpv-release
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $headers = @{
-            "Accept"     = "application/vnd.github+json"
-            "User-Agent" = "velox-player-ci"
-          }
-          if ($env:GITHUB_TOKEN) {
-            $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN"
-          }
-          $release = Invoke-RestMethod `
-            -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" `
-            -Headers $headers
-          $asset = $release.assets |
-            Where-Object { $_.name -match '^mpv-dev-x86_64-\d{8}-git-[0-9a-f]+\.7z$' } |
-            Select-Object -First 1
-          if (-not $asset) {
-            $asset = $release.assets |
-              Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' -and $_.name -notmatch 'v3' } |
-              Select-Object -First 1
-          }
-          if (-not $asset) {
-            throw "Could not find Windows x64 mpv-dev archive in latest shinchiro/mpv-winbuild-cmake release"
-          }
-          Write-Host "Selected libmpv asset: $($asset.name)"
-          "asset_name=$($asset.name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "download_url=$($asset.browser_download_url)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-      - name: Cache prebuilt libmpv (Windows x64)
-        id: cache-libmpv
-        uses: actions/cache@v6
-        with:
-          path: src-tauri/vendor/mpv/windows-x64
-          key: windows-x64-shinchiro-libmpv-v1-${{ steps.mpv-release.outputs.asset_name }}
-
-      - name: Download and extract libmpv-2.dll (Windows x64)
-        if: steps.cache-libmpv.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $outDir = "src-tauri/vendor/mpv/windows-x64"
-          $tmpDir = Join-Path $env:RUNNER_TEMP "velox-mpv-dev"
-          $archivePath = Join-Path $tmpDir "${{ steps.mpv-release.outputs.asset_name }}"
-          New-Item -ItemType Directory -Force -Path $outDir, $tmpDir | Out-Null
-
-          Invoke-WebRequest -Uri "${{ steps.mpv-release.outputs.download_url }}" -OutFile $archivePath
-
-          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue)?.Source
-          if (-not $sevenZip -and (Test-Path "C:\Program Files\7-Zip\7z.exe")) {
-            $sevenZip = "C:\Program Files\7-Zip\7z.exe"
-          }
-          if (-not $sevenZip) {
-            throw "7-Zip executable not found on runner"
-          }
-
-          & $sevenZip x $archivePath "-o$tmpDir\extracted" -y | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "7z extraction failed with exit code $LASTEXITCODE" }
-
-          $dll = Get-ChildItem -Path "$tmpDir\extracted" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
-          if (-not $dll) {
-            throw "libmpv-2.dll was not found inside ${{ steps.mpv-release.outputs.asset_name }}"
-          }
-
-          Copy-Item -Path $dll.FullName -Destination (Join-Path $outDir "libmpv-2.dll") -Force
-          Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
-          Get-Item (Join-Path $outDir "libmpv-2.dll") | Select-Object Name, Length
-
-      - name: Generate and verify MSVC mpv.lib import library
-        shell: pwsh
-        run: |
-          $outDir = "src-tauri/vendor/mpv/windows-x64"
-          $dllPath = Join-Path $outDir "libmpv-2.dll"
-          $libPath = Join-Path $outDir "mpv.lib"
-          $defPath = Join-Path $env:RUNNER_TEMP "mpv.def"
-
-          if (-not (Test-Path $dllPath)) {
-            throw "Missing required DLL at $dllPath"
-          }
-
-          if (-not (Test-Path $libPath)) {
-            $exports = dumpbin /exports $dllPath |
-              Select-String -Pattern '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+([A-Za-z0-9_@$.]+)\s*$' |
-              ForEach-Object { $_.Matches.Groups[1].Value } |
-              Sort-Object -Unique
-            if (-not $exports -or $exports.Count -eq 0) {
-              throw "Failed to extract exported symbols from $dllPath"
-            }
-            @("LIBRARY libmpv-2.dll", "EXPORTS") + ($exports | ForEach-Object { "  $_" }) |
-              Set-Content -Path $defPath -Encoding Ascii
-            lib /def:$defPath /name:libmpv-2.dll /machine:x64 /out:$libPath
-            if ($LASTEXITCODE -ne 0) { throw "lib.exe failed with exit code $LASTEXITCODE" }
-            Remove-Item $defPath -Force -ErrorAction SilentlyContinue
-          }
-
-          if (-not (Test-Path $libPath) -or (Get-Item $libPath).Length -eq 0) {
-            throw "Generated import library $libPath is missing or empty"
-          }
-          Get-Item $dllPath, $libPath | Select-Object Name, Length
-
       - name: Install frontend dependencies
         shell: pwsh
         run: |
@@ -228,12 +123,8 @@ jobs:
 
       - name: Build Tauri app (Windows x64)
         shell: pwsh
-        env:
-          LIBMPV_DIR: ${{ github.workspace }}\src-tauri\vendor\mpv\windows-x64
         run: |
-          $ciConfig = '{"bundle":{"resources":{"vendor/mpv/windows-x64/libmpv-2.dll":"libmpv-2.dll"}}}'
-          Set-Content -Path "src-tauri/tauri.windows.ci.json" -Value $ciConfig -Encoding Ascii
-          pnpm tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.ci.json
+          pnpm tauri build --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Locate Windows x64 installers

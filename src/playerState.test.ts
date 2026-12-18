@@ -8,8 +8,10 @@ import {
   isAbortError,
   isFatalMpvInitError,
   resolveHistoryEntryPath,
+  resolvePlaybackBackend,
   shouldAllowMpvFallbackOnError,
   shouldAttachHtmlAudioGraph,
+  shouldBlockHtmlVideoOnDesktop,
   shouldShutdownMpv,
   shouldShowHistoryButton,
   shouldUseMpvForMedia,
@@ -274,3 +276,25 @@ test('shouldShowHistoryButton enables button on touch, non-hover, or narrow mobi
   );
 });
 
+test('resolvePlaybackBackend strictly separates audio, desktop native 4K60 video, and web video', () => {
+  // Idle
+  assert.equal(resolvePlaybackBackend(true, true, null), 'idle');
+  assert.equal(resolvePlaybackBackend(false, false, null), 'idle');
+
+  // Audio always uses HTML5 / Web Audio on desktop and web
+  assert.equal(resolvePlaybackBackend(true, true, { isAudio: true, path: 'C:\\song.mp3' }), 'audio-html');
+  assert.equal(resolvePlaybackBackend(true, false, { isAudio: true, path: 'C:\\song.flac' }), 'audio-html');
+  assert.equal(resolvePlaybackBackend(false, false, { isAudio: true }), 'audio-html');
+
+  // Desktop video NEVER falls back to HTML
+  assert.equal(resolvePlaybackBackend(true, true, { isAudio: false, path: 'C:\\4k60.mkv' }), 'video-mpv');
+  assert.equal(resolvePlaybackBackend(true, false, { isAudio: false, path: 'C:\\4k60.mkv' }), 'video-needs-mpv');
+  assert.equal(resolvePlaybackBackend(true, true, { isAudio: false }), 'video-needs-mpv');
+  assert.equal(shouldBlockHtmlVideoOnDesktop(true, false, { isAudio: false, path: 'C:\\4k60.mp4' }), true);
+  assert.equal(shouldBlockHtmlVideoOnDesktop(true, true, { isAudio: false, path: 'C:\\4k60.mp4' }), false);
+  assert.equal(shouldBlockHtmlVideoOnDesktop(true, false, { isAudio: true, path: 'C:\\song.mp3' }), false);
+
+  // Web browser video stays on HTML5
+  assert.equal(resolvePlaybackBackend(false, false, { isAudio: false }), 'video-html-web');
+  assert.equal(shouldBlockHtmlVideoOnDesktop(false, false, { isAudio: false }), false);
+});

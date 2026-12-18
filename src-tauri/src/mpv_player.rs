@@ -1,4 +1,4 @@
-use libmpv2::Mpv;
+use crate::mpv_dyn::{self, DynMpv};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Serialize;
 use std::ptr::{null, null_mut};
@@ -564,7 +564,7 @@ unsafe fn create_win32_backing(
 }
 
 pub struct MpvController {
-    mpv: Arc<Mutex<Mpv>>,
+    mpv: Arc<Mutex<DynMpv>>,
     surface: NativeSurface,
     wake: Arc<PollerWake>,
     poller_handle: Option<JoinHandle<()>>,
@@ -618,26 +618,48 @@ impl MpvState {
         let surface = NativeSurface::create(window, Arc::clone(&active_video))?;
         let wid = surface.wid;
 
-        let mpv = match Mpv::with_initializer(|init| {
-            init.set_option("wid", wid)?;
-            init.set_option("vo", "gpu")?;
-            // Prefer native Direct3D 11 flip-model on Windows (zero-copy d3d11va);
-            // gracefully fall back to OpenGL if needed.
-            let _ = init.set_option("gpu-api", "d3d11,opengl");
-            let _ = init.set_option("d3d11-flip", "yes");
-            let _ = init.set_option("opengl-dwmflush", "auto");
-            init.set_option("hwdec", "auto-safe")?;
-            let _ = init.set_option("vd-lavc-threads", "0");
-            let _ = init.set_option("video-sync", "audio");
-            let _ = init.set_option("framedrop", "vo");
-            init.set_option("keep-open", "yes")?;
-            // `osc` is only registered when libmpv is built with Lua support.
-            let _ = init.set_option("osc", "no");
-            init.set_option("osd-level", "0")?;
-            init.set_option("input-default-bindings", "no")?;
-            init.set_option("input-vo-keyboard", "no")?;
-            init.set_option("audio-display", "no")?;
-            Ok(())
+        let init_with_profile = |high_perf: bool| {
+            DynMpv::with_initializer(app, |init| {
+                init.set_option_i64("wid", wid)?;
+                if high_perf {
+                    // Optimal Windows 10/11 4K60 zero-copy pipeline via libplacebo (gpu-next) + D3D11VA.
+                    init.set_option_str("vo", "gpu-next")?;
+                    let _ = init.set_option_str("gpu-context", "d3d11");
+                    let _ = init.set_option_str("gpu-api", "d3d11");
+                    let _ = init.set_option_str("d3d11-flip", "yes");
+                    init.set_option_str("hwdec", "d3d11va")?;
+                    let _ = init.set_option_str("hwdec-extra-frames", "32");
+                } else {
+                    // Safe fallback inside libmpv only if a legacy driver rejects gpu-next/d3d11va.
+                    init.set_option_str("vo", "gpu")?;
+                    let _ = init.set_option_str("gpu-api", "d3d11,opengl");
+                    let _ = init.set_option_str("d3d11-flip", "yes");
+                    let _ = init.set_option_str("opengl-dwmflush", "auto");
+                    init.set_option_str("hwdec", "auto-safe")?;
+                }
+                let _ = init.set_option_str("vd-lavc-threads", "0");
+                let _ = init.set_option_str("video-sync", "audio");
+                let _ = init.set_option_str("framedrop", "vo");
+                init.set_option_str("keep-open", "yes")?;
+                // `osc` is only registered when libmpv is built with Lua support.
+                let _ = init.set_option_str("osc", "no");
+                init.set_option_str("osd-level", "0")?;
+                init.set_option_str("input-default-bindings", "no")?;
+                init.set_option_str("input-vo-keyboard", "no")?;
+                init.set_option_str("audio-display", "no")?;
+                Ok(())
+            })
+        };
+
+        let mpv = match init_with_profile(true).or_else(|primary_err| {
+            // Do not retry if the DLL itself is missing.
+            if primary_err.contains("libmpv-2.dll not found") {
+                return Err(primary_err);
+            }
+            eprintln!(
+                "[velox] gpu-next + d3d11va init failed ({primary_err}); retrying safe libmpv GPU profile"
+            );
+            init_with_profile(false)
         }) {
             Ok(instance) => instance,
             Err(e) => {
@@ -694,16 +716,16 @@ impl MpvState {
                         match mpv.wait_event(0.0) {
                             Some(Ok(_)) => {}
                             Some(Err(e)) => {
-                                errors_to_emit.push(e.to_string());
+                                errors_to_emit.push(e);
                             }
                             None => break,
                         }
                     }
 
-                    let current_time = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
-                    let duration = mpv.get_property::<f64>("duration").unwrap_or(0.0);
-                    let paused = mpv.get_property::<bool>("pause").unwrap_or(true);
-                    let eof = mpv.get_property::<bool>("eof-reached").unwrap_or(false);
+                    let current_time = mpv.get_property_f64("time-pos").unwrap_or(0.0);
+                    let duration = mpv.get_property_f64("duration").unwrap_or(0.0);
+                    let paused = mpv.get_property_bool("pause").unwrap_or(true);
+                    let eof = mpv.get_property_bool("eof-reached").unwrap_or(false);
 
                     let eof_edge = eof && !last_eof;
                     last_eof = eof;
@@ -858,8 +880,8 @@ impl MpvState {
 }
 
 #[tauri::command]
-pub fn mpv_is_available() -> bool {
-    true
+pub fn mpv_is_available(app: AppHandle) -> bool {
+    mpv_dyn::is_dll_present(&app)
 }
 
 #[tauri::command]
@@ -915,7 +937,7 @@ pub fn mpv_load(
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     let load_res = mpv
         .command("loadfile", &[&path, "replace"])
-        .and_then(|_| mpv.set_property("pause", false));
+        .and_then(|_| mpv.set_property_bool("pause", false));
     if let Err(e) = load_res {
         ctrl.active_video.store(false, Ordering::Release);
         ctrl.surface.set_visible(false);
@@ -944,13 +966,13 @@ pub fn mpv_play_pause(play: Option<bool>, state: State<'_, MpvState>) -> Result<
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     match play {
         Some(p) => {
-            mpv.set_property("pause", !p).map_err(|e| e.to_string())?;
+            mpv.set_property_bool("pause", !p)?;
             ctrl.wake.request_poll(Some(p));
             Ok(())
         }
         None => {
-            mpv.command("cycle", &["pause"]).map_err(|e| e.to_string())?;
-            let paused = mpv.get_property::<bool>("pause").unwrap_or(true);
+            mpv.command("cycle", &["pause"])?;
+            let paused = mpv.get_property_bool("pause").unwrap_or(true);
             ctrl.wake.request_poll(Some(!paused));
             Ok(())
         }
@@ -1006,9 +1028,8 @@ pub fn mpv_set_volume(volume: f64, muted: bool, state: State<'_, MpvState>) -> R
     };
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     let vol_pct = (volume.clamp(0.0, 1.0) * 100.0).round();
-    mpv.set_property("volume", vol_pct)
-        .map_err(|e| e.to_string())?;
-    mpv.set_property("mute", muted).map_err(|e| e.to_string())
+    mpv.set_property_f64("volume", vol_pct)?;
+    mpv.set_property_bool("mute", muted)
 }
 
 #[tauri::command]
@@ -1021,8 +1042,7 @@ pub fn mpv_set_speed(speed: f64, state: State<'_, MpvState>) -> Result<(), Strin
         return Ok(());
     };
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
-    mpv.set_property("speed", speed.clamp(0.25, 4.0))
-        .map_err(|e| e.to_string())
+    mpv.set_property_f64("speed", speed.clamp(0.25, 4.0))
 }
 
 #[tauri::command]
@@ -1036,8 +1056,7 @@ pub fn mpv_set_loop(looping: bool, state: State<'_, MpvState>) -> Result<(), Str
     };
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     let val = if looping { "inf" } else { "no" };
-    mpv.set_property("loop-file", val)
-        .map_err(|e| e.to_string())
+    mpv.set_property_str("loop-file", val)
 }
 
 #[tauri::command]
@@ -1051,15 +1070,15 @@ pub fn mpv_set_compressor(enabled: bool, state: State<'_, MpvState>) -> Result<(
     };
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     if !enabled {
-        return mpv.set_property("af", "").map_err(|e| e.to_string());
+        return mpv.set_property_str("af", "");
     }
-    if mpv.set_property("af", MPV_0DB_FILTER).is_ok() {
+    if mpv.set_property_str("af", MPV_0DB_FILTER).is_ok() {
         return Ok(());
     }
-    if mpv.set_property("af", MPV_FALLBACK_FILTER).is_ok() {
+    if mpv.set_property_str("af", MPV_FALLBACK_FILTER).is_ok() {
         return Ok(());
     }
-    let _ = mpv.set_property("af", "");
+    let _ = mpv.set_property_str("af", "");
     Err("Failed to initialize libmpv audio stabilizer filter".to_string())
 }
 

@@ -19,7 +19,10 @@ const REQUIRED_ENCODERS: &[&str] = &["libmp3lame", "libx264", "aac", "pcm_s16le"
 const FFMPEG_CACHE_DIR: &str = "velox-ffmpeg";
 const FFMPEG_WINDOWS_ESSENTIALS_URL: &str =
     "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
-const ESTIMATED_ESSENTIALS_ZIP_BYTES: u64 = 90 * 1024 * 1024;
+const FFMPEG_WINDOWS_FULL_URL: &str =
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+const ESTIMATED_ESSENTIALS_ZIP_BYTES: u64 = 113 * 1024 * 1024;
+const ESTIMATED_FULL_ZIP_BYTES: u64 = 165 * 1024 * 1024;
 
 pub struct FfmpegState {
     pub cancelled: Arc<AtomicBool>,
@@ -381,6 +384,7 @@ pub fn ffmpeg_cancel(state: State<'_, FfmpegState>) {
 pub async fn ffmpeg_ensure_binary(
     app: AppHandle,
     state: State<'_, FfmpegState>,
+    variant: Option<String>,
 ) -> Result<FfmpegSourceStatus, String> {
     let current = resolve_status_internal(&app);
     if current.has_required_encoders {
@@ -389,10 +393,25 @@ pub async fn ffmpeg_ensure_binary(
 
     if !cfg!(target_os = "windows") {
         return Err(
-            "La descarga automática del binario mínimo está disponible para Windows. Instala ffmpeg en tu sistema."
+            "La descarga automática del binario está disponible para Windows. Instala ffmpeg en tu sistema."
                 .to_string(),
         );
     }
+
+    let is_full = matches!(variant.as_deref(), Some("full"));
+    let (download_url, estimated_bytes, label) = if is_full {
+        (
+            FFMPEG_WINDOWS_FULL_URL,
+            ESTIMATED_FULL_ZIP_BYTES,
+            "FFmpeg completo",
+        )
+    } else {
+        (
+            FFMPEG_WINDOWS_ESSENTIALS_URL,
+            ESTIMATED_ESSENTIALS_ZIP_BYTES,
+            "FFmpeg precompilado (mínimo)",
+        )
+    };
 
     let cancel_flag = Arc::clone(&state.cancelled);
     cancel_flag.store(false, Ordering::Relaxed);
@@ -405,22 +424,21 @@ pub async fn ffmpeg_ensure_binary(
             0,
             0,
             0.0,
-            Some("Preparando descarga mínima de FFmpeg...".to_string()),
+            Some(format!("Preparando descarga de {label}...")),
         );
 
         let cache_dir = cached_ffmpeg_dir(&app_clone)?;
         std::fs::create_dir_all(&cache_dir)
             .map_err(|e| format!("No se pudo crear la carpeta de caché de FFmpeg: {e}"))?;
 
-        let temp_zip = cache_dir.join("ffmpeg-essentials.tmp.zip");
+        let temp_zip = cache_dir.join("ffmpeg-download.tmp.zip");
         let extract_dir = cache_dir.join("extract_tmp");
         let target_exe = cache_dir.join(ffmpeg_exe_name());
 
         let _ = std::fs::remove_file(&temp_zip);
         let _ = std::fs::remove_dir_all(&extract_dir);
 
-        let total_bytes = fetch_remote_content_length(FFMPEG_WINDOWS_ESSENTIALS_URL)
-            .unwrap_or(ESTIMATED_ESSENTIALS_ZIP_BYTES);
+        let total_bytes = fetch_remote_content_length(download_url).unwrap_or(estimated_bytes);
 
         let mut curl = Command::new("curl.exe");
         configure_cmd(&mut curl);
@@ -432,7 +450,7 @@ pub async fn ffmpeg_ensure_binary(
             "15",
             "--output",
             &temp_zip.to_string_lossy(),
-            FFMPEG_WINDOWS_ESSENTIALS_URL,
+            download_url,
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -483,7 +501,7 @@ pub async fn ffmpeg_ensure_binary(
                         size,
                         total_bytes,
                         ratio * 0.85,
-                        Some("Descargando FFmpeg mínimo...".to_string()),
+                        Some(format!("Descargando {label}...")),
                     );
                 }
             }
@@ -504,9 +522,9 @@ pub async fn ffmpeg_ensure_binary(
         if !dl_ok {
             let _ = std::fs::remove_file(&temp_zip);
             let msg = if curl_err.is_empty() {
-                "No se pudo descargar FFmpeg mínimo.".to_string()
+                format!("No se pudo descargar {label}.")
             } else {
-                format!("No se pudo descargar FFmpeg mínimo: {curl_err}")
+                format!("No se pudo descargar {label}: {curl_err}")
             };
             emit_download_progress(&app_clone, "error", last_reported, total_bytes, 0.0, Some(msg.clone()));
             return Err(msg);

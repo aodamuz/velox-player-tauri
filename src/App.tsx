@@ -5,7 +5,6 @@ import type {
 } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isTauri } from '@tauri-apps/api/core';
-import { VeloxAudioGraph } from './audioCompressor';
 import { EmptyStage } from './components/EmptyStage';
 import { ErrorBanner, type ActiveErrorState } from './components/ErrorBanner';
 import { HistoryIcon } from './components/Icons';
@@ -17,50 +16,34 @@ import {
   LazyConversionPanel,
   LazyHistoryDrawer,
   LazyPlayerControlBar,
+  LazyVideoEnginePrompt,
   preloadContextMenu,
   preloadPlayerOverlays,
 } from './components/LazyOverlays';
 import type { ContextMenuState } from './components/ContextMenu';
 import { PlaybackClock } from './playbackClock';
 import type { PaletteId, SensitivityId, VisualizerMode } from './components/visualizer/visualizerOptions';
+import { ContextZone, resolveContextTarget } from './converter';
 import {
-  ContextZone,
-  ConversionFormatId,
-  ConversionOptions,
-  ConvertSourceRef,
-  resolveContextTarget,
-} from './converter';
-import type {
-  ConversionController,
-  ConversionProgressState,
-  ConversionSourceItem,
-} from './ffmpegRunner';
-import {
-  detectMpvBackend,
-  listenMpvError,
-  listenMpvState,
   listenNativeDrop,
   listenOpenFiles,
   listenResetPlayer,
-  mpvApi,
-  openNativeAnyFileDialog,
   openNativeMediaDialog,
   resolveWebMediaUrl,
   setNativeFullscreen,
   takePendingFiles,
 } from './mediaEngine';
+import { useAudioEngine } from './modules/useAudioEngine';
+import { useConversionEngine } from './modules/useConversionEngine';
+import { useVideoEngine } from './modules/useVideoEngine';
 import {
   createIdlePlaybackSnapshot,
   formatErrorDetail,
   formatMediaPlaybackError,
   getNextPlaylistIndexOnEnd,
   isAbortError,
-  isFatalMpvInitError,
   resolveHistoryEntryPath,
-  shouldAllowMpvFallbackOnError,
-  shouldAttachHtmlAudioGraph,
-  shouldShutdownMpv,
-  shouldUseMpvForMedia,
+  resolvePlaybackBackend,
   shouldUseTransparentWebview,
 } from './playerState';
 import {
@@ -104,11 +87,6 @@ export function App() {
   const convertFileInputRef = useRef<HTMLInputElement | null>(null);
   const volBarRef = useRef<HTMLDivElement | null>(null);
 
-  const audioGraphRef = useRef<VeloxAudioGraph | null>(null);
-  if (!audioGraphRef.current) {
-    audioGraphRef.current = new VeloxAudioGraph(initialPrefs.compressorEnabled);
-  }
-
   // Keep in-session File/URL map so clicking items in History Drawer replays immediately
   const sessionFilesRef = useRef<Map<string, MediaItem>>(new Map());
 
@@ -146,15 +124,6 @@ export function App() {
   const [pendingDelete, setPendingDelete] = useState<PendingHistoryDelete | null>(null);
   const confirmOpenRef = useRef(false);
   confirmOpenRef.current = Boolean(pendingDelete);
-  const [conversionState, setConversionState] = useState<ConversionProgressState | null>(null);
-  const conversionCtrlRef = useRef<ConversionController | null>(null);
-  const [conversionDialog, setConversionDialog] = useState<{
-    open: boolean;
-    format: ConversionFormatId;
-    sources: ConversionSourceItem[];
-  }>({ open: false, format: 'mp3', sources: [] });
-  const convertDialogOpenRef = useRef(false);
-  convertDialogOpenRef.current = conversionDialog.open;
 
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const controlsVisibleRef = useRef<boolean>(true);
@@ -170,6 +139,11 @@ export function App() {
   const osdTimerRef = useRef<number | null>(null);
   const [activeError, setActiveError] = useState<ActiveErrorState | null>(null);
 
+  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('orbital');
+  const [visualizerPalette, setVisualizerPalette] = useState<PaletteId>('cobalt');
+  const [visualizerSensitivity, setVisualizerSensitivity] = useState<SensitivityId>('high');
+  const [visualizerTitleVisible, setVisualizerTitleVisible] = useState<boolean>(true);
+
   const reportError = useCallback((title: string, err: unknown) => {
     setActiveError({
       title,
@@ -181,51 +155,127 @@ export function App() {
     setActiveError(null);
   }, []);
 
-  useEffect(() => {
-    audioGraphRef.current?.setErrorHandler((err) => {
-      reportError('No se pudo activar el procesador de audio', err);
-    });
-  }, [reportError]);
-
-  const [mpvAvailable, setMpvAvailable] = useState<boolean>(false);
-  const mpvAvailableRef = useRef<boolean>(false);
-  mpvAvailableRef.current = mpvAvailable;
-  const mpvSessionActiveRef = useRef<boolean>(false);
-  const mpvListenerUnlistenRef = useRef<(() => void) | null>(null);
-  const mpvErrorUnlistenRef = useRef<(() => void) | null>(null);
-  const mpvListenerPromiseRef = useRef<Promise<void> | null>(null);
-  const [mpvFallbackIds, setMpvFallbackIds] = useState<Set<string>>(() => new Set());
-  const [htmlFallbackIds, setHtmlFallbackIds] = useState<Set<string>>(() => new Set());
-  const htmlFallbackIdsRef = useRef<Set<string>>(htmlFallbackIds);
-  htmlFallbackIdsRef.current = htmlFallbackIds;
-
-  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('orbital');
-  const [visualizerPalette, setVisualizerPalette] = useState<PaletteId>('cobalt');
-  const [visualizerSensitivity, setVisualizerSensitivity] = useState<SensitivityId>('high');
-  const [visualizerTitleVisible, setVisualizerTitleVisible] = useState<boolean>(true);
+  const showOsd = useCallback((text: string) => {
+    setOsdText(text);
+    setOsdVisible(true);
+    if (osdTimerRef.current !== null) {
+      window.clearTimeout(osdTimerRef.current);
+    }
+    osdTimerRef.current = window.setTimeout(() => {
+      setOsdVisible(false);
+    }, OSD_DURATION_MS - 250);
+  }, []);
 
   const currentItem = playlist[currentIndex] ?? null;
   const currentItemRef = useRef<MediaItem | null>(null);
   currentItemRef.current = currentItem;
   const hasSource = currentItem !== null;
   const hasVideo = currentItem !== null && !currentItem.isAudio;
-  const isMpvMode = Boolean(
-    currentItem &&
-      (shouldUseMpvForMedia(mpvAvailable, currentItem, htmlFallbackIds) ||
-        (mpvAvailable &&
-          !currentItem.isAudio &&
-          currentItem.path &&
-          mpvFallbackIds.has(currentItem.id) &&
-          !htmlFallbackIds.has(currentItem.id))),
+
+  const playbackRefs = useRef({
+    looping,
+    currentIndex,
+    playlistLength: playlist.length,
+    onAdvanceNext: (_idx: number) => {},
+  });
+  playbackRefs.current.looping = looping;
+  playbackRefs.current.currentIndex = currentIndex;
+  playbackRefs.current.playlistLength = playlist.length;
+  playbackRefs.current.onAdvanceNext = (idx: number) => {
+    playbackClockRef.current?.reset();
+    setCurrentIndex(idx);
+    const nextItem = playlist[idx];
+    if (nextItem) {
+      setHistory((prev) =>
+        recordHistoryEntry(prev, {
+          id: nextItem.id,
+          title: nextItem.title,
+          subtitle: nextItem.subtitle,
+          isAudio: nextItem.isAudio,
+        }),
+      );
+      showOsd(nextItem.title);
+    }
+  };
+
+  const handleVideoEndReached = useCallback(() => {
+    const nextIdx = getNextPlaylistIndexOnEnd(
+      playbackRefs.current.currentIndex,
+      playbackRefs.current.playlistLength,
+      playbackRefs.current.looping,
+    );
+    if (nextIdx !== null) {
+      playbackRefs.current.onAdvanceNext(nextIdx);
+    }
+  }, []);
+
+  // =========================================================================
+  // Independent Engine 1: Format Conversion (external FFmpeg, MP3/WAV/MP4)
+  // =========================================================================
+  const conversionEngine = useConversionEngine({
+    currentItem,
+    sessionFilesRef,
+    convertFileInputRef,
+    onShowOsd: showOsd,
+    onReportError: reportError,
+  });
+
+  // =========================================================================
+  // Independent Engine 2: Native 4K60 Desktop Video (libmpv gpu-next+d3d11va)
+  // =========================================================================
+  // Track backend decision using mpvAvailable from the video engine state.
+  // useVideoEngine exposes availability cleanly; we pass active computed below via ref-safe effect.
+  const [mpvActiveHint, setMpvActiveHint] = useState<boolean>(false);
+  const videoEngine = useVideoEngine({
+    isDesktop: isDesktopTauri,
+    playbackClockRef,
+    currentItem,
+    active: mpvActiveHint,
+    volume,
+    muted,
+    speed,
+    looping,
+    compressorEnabled,
+    onPlayingChange: setIsPlaying,
+    onEndReached: handleVideoEndReached,
+    onShowOsd: showOsd,
+    onReportError: reportError,
+  });
+
+  // Strict router separating Audio (HTML5), Desktop Video (libmpv only), and Web Video (HTML5)
+  const playbackBackend = resolvePlaybackBackend(
+    isDesktopTauri,
+    videoEngine.mpvAvailable,
+    currentItem,
   );
+  const isMpvMode = playbackBackend === 'video-mpv';
+  const needsMpvInstall = playbackBackend === 'video-needs-mpv';
+  const isHtmlEngineActive =
+    playbackBackend === 'audio-html' || playbackBackend === 'video-html-web';
   const isMpvModeRef = useRef<boolean>(false);
   isMpvModeRef.current = isMpvMode;
   const transparentMpvSurface = shouldUseTransparentWebview(isMpvMode, hasVideo);
 
-  // Toggle transparent webview only when libmpv actively renders video behind it
   useEffect(() => {
-    document.documentElement.classList.toggle('velox-mpv-video', transparentMpvSurface);
-  }, [transparentMpvSurface]);
+    setMpvActiveHint(isMpvMode);
+  }, [isMpvMode]);
+
+  // =========================================================================
+  // Independent Engine 3: Audio Engine (HTML5 + Web Audio; also web video)
+  // =========================================================================
+  const audioEngine = useAudioEngine({
+    mediaRef: videoRef,
+    playbackClockRef,
+    currentItem,
+    active: isHtmlEngineActive,
+    volume,
+    muted,
+    speed,
+    looping,
+    compressorEnabled,
+    onPlayingChange: setIsPlaying,
+    onReportError: reportError,
+  });
 
   // Debounce localStorage writes so rapid volume drags don't serialize JSON on every pixel
   const latestStateRef = useRef({ volume, muted, compressorEnabled, history });
@@ -292,17 +342,6 @@ export function App() {
     };
   }, []);
 
-  const showOsd = useCallback((text: string) => {
-    setOsdText(text);
-    setOsdVisible(true);
-    if (osdTimerRef.current !== null) {
-      window.clearTimeout(osdTimerRef.current);
-    }
-    osdTimerRef.current = window.setTimeout(() => {
-      setOsdVisible(false);
-    }, OSD_DURATION_MS - 250);
-  }, []);
-
   const bumpControlsActivity = useCallback(() => {
     const now = performance.now();
     if (controlsVisibleRef.current && now - lastControlsBumpMsRef.current < 120) {
@@ -346,236 +385,6 @@ export function App() {
     const pos = playlist.length > 0 ? `[${currentIndex + 1}/${playlist.length}] ` : '';
     document.title = `${currentItem.title} ${pos}— Velox Player`;
   }, [currentItem, currentIndex, playlist.length]);
-
-  // Granular media sync effects (avoid waking Rust during idle/audio or resetting af filter)
-  useEffect(() => {
-    if (isMpvMode && mpvSessionActiveRef.current) {
-      void mpvApi
-        .setVolume(volume, muted)
-        .catch((err) => reportError('Error al ajustar volumen en libmpv', err));
-    } else if (videoRef.current) {
-      videoRef.current.volume = volume;
-      videoRef.current.muted = muted;
-    }
-  }, [isMpvMode, volume, muted, reportError]);
-
-  useEffect(() => {
-    if (isMpvMode && mpvSessionActiveRef.current) {
-      void mpvApi
-        .setSpeed(speed)
-        .catch((err) => reportError('Error al ajustar velocidad en libmpv', err));
-    } else if (videoRef.current) {
-      videoRef.current.playbackRate = speed;
-    }
-  }, [isMpvMode, speed, reportError]);
-
-  useEffect(() => {
-    if (isMpvMode && mpvSessionActiveRef.current) {
-      void mpvApi
-        .setLoop(looping)
-        .catch((err) => reportError('Error al configurar repetición en libmpv', err));
-    } else if (videoRef.current) {
-      videoRef.current.loop = looping;
-    }
-  }, [isMpvMode, looping, reportError]);
-
-  useEffect(() => {
-    if (isMpvMode) {
-      if (mpvSessionActiveRef.current) {
-        void mpvApi
-          .setCompressor(compressorEnabled)
-          .catch((err) => reportError('Error en nivelador de audio (libmpv)', err));
-      }
-      return;
-    }
-    const item = currentItemRef.current;
-    const el = videoRef.current;
-    if (
-      item &&
-      el &&
-      shouldAttachHtmlAudioGraph(item, compressorEnabled) &&
-      !audioGraphRef.current?.isAttached()
-    ) {
-      audioGraphRef.current?.unlock();
-      void audioGraphRef.current
-        ?.attach(el)
-        .then(() => {
-          audioGraphRef.current?.resume();
-        })
-        .catch((err) => reportError('No se pudo activar el procesador de audio', err));
-    }
-    audioGraphRef.current?.setEnabled(compressorEnabled);
-  }, [isMpvMode, compressorEnabled, reportError]);
-
-  const ensureMpvStateListener = useCallback(async () => {
-    if (mpvListenerUnlistenRef.current && mpvErrorUnlistenRef.current) return;
-    if (mpvListenerPromiseRef.current) {
-      return mpvListenerPromiseRef.current;
-    }
-    mpvListenerPromiseRef.current = (async () => {
-      const unlistenState =
-        mpvListenerUnlistenRef.current ??
-        (await listenMpvState((s) => {
-          if (!isMpvModeRef.current) return;
-          playbackClockRef.current?.set(s.currentTime, s.duration);
-          setIsPlaying(s.isPlaying);
-          if (s.eofReached) {
-            setIsPlaying(false);
-            const nextIdx = getNextPlaylistIndexOnEnd(
-              playbackRefs.current.currentIndex,
-              playbackRefs.current.playlistLength,
-              playbackRefs.current.looping,
-            );
-            if (nextIdx !== null) {
-              playbackRefs.current.onAdvanceNext(nextIdx);
-            }
-          }
-        }));
-      mpvListenerUnlistenRef.current = unlistenState;
-
-      if (!mpvErrorUnlistenRef.current) {
-        mpvErrorUnlistenRef.current = await listenMpvError((payload) => {
-          if (!isMpvModeRef.current) return;
-          if (payload.source === 'window') {
-            reportError('Error de transparencia de ventana', payload.message);
-            return;
-          }
-          setIsPlaying(false);
-          reportError('Error del motor libmpv', payload.message);
-        });
-      }
-    })().finally(() => {
-      mpvListenerPromiseRef.current = null;
-    });
-    return mpvListenerPromiseRef.current;
-  }, [reportError]);
-
-  // Load new item into libmpv (desktop video only, strictly lazy) or HTML5 + JS (all audio & web video)
-  useEffect(() => {
-    if (!currentItem) return;
-
-    const el = videoRef.current;
-
-    if (isMpvMode && currentItem.path) {
-      let cancelled = false;
-      if (el) {
-        el.pause();
-        el.removeAttribute('src');
-        el.load();
-      }
-      audioGraphRef.current?.reset();
-      audioGraphRef.current?.suspend();
-
-      void (async () => {
-        await ensureMpvStateListener();
-        if (cancelled) return;
-        mpvSessionActiveRef.current = true;
-        await mpvApi.load(currentItem.path!, !currentItem.isAudio);
-        if (cancelled) return;
-        void mpvApi
-          .setVolume(latestStateRef.current.volume, latestStateRef.current.muted)
-          .catch((err) => reportError('Error al ajustar volumen en libmpv', err));
-        void mpvApi
-          .setSpeed(speed)
-          .catch((err) => reportError('Error al ajustar velocidad en libmpv', err));
-        void mpvApi
-          .setLoop(looping)
-          .catch((err) => reportError('Error al configurar repetición en libmpv', err));
-        void mpvApi
-          .setCompressor(latestStateRef.current.compressorEnabled)
-          .catch((err) => reportError('Error en nivelador de audio (libmpv)', err));
-      })().catch((err) => {
-        if (!cancelled) {
-          mpvSessionActiveRef.current = false;
-          document.documentElement.classList.remove('velox-mpv-video');
-
-          if (isFatalMpvInitError(err)) {
-            mpvAvailableRef.current = false;
-            setMpvAvailable(false);
-          }
-
-          if (!mpvFallbackIds.has(currentItem.id) && !htmlFallbackIdsRef.current.has(currentItem.id)) {
-            reportError('libmpv falló — usando respaldo web', err);
-            setHtmlFallbackIds((prev) => {
-              const next = new Set(prev);
-              next.add(currentItem.id);
-              return next;
-            });
-            return;
-          }
-
-          setIsPlaying(false);
-          showOsd('Error de reproducción');
-          reportError('Error de reproducción en libmpv', err);
-        }
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    // Switching from desktop video to audio/web: shut down & release libmpv completely.
-    // When already in audio/idle mode, emit zero IPC calls to Rust.
-    if (shouldShutdownMpv(mpvSessionActiveRef.current, false)) {
-      mpvSessionActiveRef.current = false;
-      void mpvApi
-        .stop()
-        .catch((err) => reportError('Error al detener libmpv', err));
-      document.documentElement.classList.remove('velox-mpv-video');
-    }
-
-    if (!el) return;
-
-    const useAudioGraph = shouldAttachHtmlAudioGraph(
-      currentItem,
-      latestStateRef.current.compressorEnabled,
-    );
-    const alreadyAttached = Boolean(audioGraphRef.current?.isAttached());
-    if (useAudioGraph) {
-      audioGraphRef.current?.unlock();
-      audioGraphRef.current?.reset();
-    } else if (alreadyAttached) {
-      audioGraphRef.current?.reset();
-      audioGraphRef.current?.setEnabled(false);
-    }
-
-    el.src = currentItem.url;
-    el.volume = latestStateRef.current.volume;
-    el.muted = latestStateRef.current.muted;
-    el.playbackRate = speed;
-    el.loop = looping;
-    el.load();
-
-    if (useAudioGraph) {
-      void audioGraphRef.current
-        ?.attach(el)
-        .then(() => {
-          audioGraphRef.current?.resume();
-        })
-        .catch((err) => reportError('No se pudo activar el procesador de audio', err));
-    } else if (alreadyAttached) {
-      audioGraphRef.current?.resume();
-    }
-
-    const playPromise = el.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch((err: unknown) => {
-        setIsPlaying(false);
-        const name = err instanceof Error ? err.name : '';
-        if (isAbortError(err) || name === 'NotAllowedError') return;
-        if (el.error) {
-          const title = formatMediaPlaybackError(el.error.code, currentItem.isAudio);
-          const detail =
-            el.error.message?.trim() ||
-            `${formatErrorDetail(err)} (MediaError code ${el.error.code})`;
-          reportError(title, detail);
-          return;
-        }
-        reportError('Error al iniciar reproducción', err);
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentItem?.id, isMpvMode, mpvAvailable]);
 
   // Fullscreen listener
   useEffect(() => {
@@ -641,7 +450,6 @@ export function App() {
 
   const resetPlayer = useCallback(() => {
     const idle = createIdlePlaybackSnapshot();
-    document.documentElement.classList.remove('velox-mpv-video');
 
     if (drawerLeaveTimerRef.current !== null) {
       window.clearTimeout(drawerLeaveTimerRef.current);
@@ -652,25 +460,13 @@ export function App() {
       osdTimerRef.current = null;
     }
 
-    const el = videoRef.current;
-    if (el) {
-      el.pause();
-      el.removeAttribute('src');
-      el.load();
-    }
-    audioGraphRef.current?.reset();
-    audioGraphRef.current?.suspend();
-    if (shouldShutdownMpv(mpvSessionActiveRef.current, false)) {
-      mpvSessionActiveRef.current = false;
-      void mpvApi
-        .stop()
-        .catch((err) => reportError('Error al detener libmpv', err));
-    }
+    audioEngine.stop();
+    videoEngine.stop();
+    videoEngine.resetInstallState();
+    setMpvActiveHint(false);
 
     playbackClockRef.current?.set(idle.currentTime, idle.duration);
     clearError();
-    setMpvFallbackIds(new Set());
-    setHtmlFallbackIds(new Set());
     setPlaylist([]);
     setCurrentIndex(idle.currentIndex);
     setIsPlaying(idle.isPlaying);
@@ -682,35 +478,10 @@ export function App() {
     setPendingDelete(null);
     setIsDragOver(false);
     setControlsVisible(true);
-  }, [clearError, reportError]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clearError, videoEngine.stop, videoEngine.resetInstallState]);
 
-  const playbackRefs = useRef({
-    looping,
-    currentIndex,
-    playlistLength: playlist.length,
-    onAdvanceNext: (_idx: number) => {},
-  });
-  playbackRefs.current.looping = looping;
-  playbackRefs.current.currentIndex = currentIndex;
-  playbackRefs.current.playlistLength = playlist.length;
-  playbackRefs.current.onAdvanceNext = (idx: number) => {
-    playbackClockRef.current?.reset();
-    setCurrentIndex(idx);
-    const nextItem = playlist[idx];
-    if (nextItem) {
-      setHistory((prev) =>
-        recordHistoryEntry(prev, {
-          id: nextItem.id,
-          title: nextItem.title,
-          subtitle: nextItem.subtitle,
-          isAudio: nextItem.isAudio,
-        }),
-      );
-      showOsd(nextItem.title);
-    }
-  };
-
-  // Initialize Tauri backend (libmpv on desktop, file associations, native drag-drop, reset on close)
+  // Desktop shell integration (file associations, native drag-drop, reset on hide-to-tray)
   useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
@@ -725,13 +496,6 @@ export function App() {
           return;
         }
         unlisteners.push(unlistenReset);
-
-        const mpvOk = await detectMpvBackend((err) =>
-          reportError('Error al detectar libmpv', err),
-        );
-        if (disposed) return;
-        mpvAvailableRef.current = mpvOk;
-        setMpvAvailable(mpvOk);
 
         const pending = await takePendingFiles((err) =>
           reportError('Error al leer archivos iniciales', err),
@@ -760,14 +524,6 @@ export function App() {
       disposed = true;
       for (const unlisten of unlisteners) {
         unlisten();
-      }
-      if (mpvListenerUnlistenRef.current) {
-        mpvListenerUnlistenRef.current();
-        mpvListenerUnlistenRef.current = null;
-      }
-      if (mpvErrorUnlistenRef.current) {
-        mpvErrorUnlistenRef.current();
-        mpvErrorUnlistenRef.current = null;
       }
     };
   }, [loadPaths, reportError, resetPlayer]);
@@ -1022,170 +778,13 @@ export function App() {
     [bumpControlsActivity, currentItem, history, selectedHistoryIds],
   );
 
-  const resolveConversionSourceItems = useCallback(
-    (items: ConvertSourceRef[]): ConversionSourceItem[] =>
-      items.map((item) => {
-        if (currentItem && currentItem.id === item.id) {
-          return {
-            id: currentItem.id,
-            title: currentItem.title,
-            isAudio: currentItem.isAudio,
-            file: currentItem.file,
-            path: currentItem.path,
-            url: currentItem.url,
-          };
-        }
-        const cached = sessionFilesRef.current.get(item.id);
-        if (cached) {
-          return {
-            id: cached.id,
-            title: cached.title,
-            isAudio: cached.isAudio,
-            file: cached.file,
-            path: cached.path,
-            url: cached.url,
-          };
-        }
-        return {
-          id: item.id,
-          title: item.title,
-          isAudio: item.isAudio,
-          path: resolveHistoryEntryPath(item.id) ?? undefined,
-        };
-      }),
-    [currentItem],
-  );
-
-  const openConversionDialog = useCallback(
-    (items: ConvertSourceRef[], format: ConversionFormatId) => {
-      setConversionDialog({
-        open: true,
-        format,
-        sources: resolveConversionSourceItems(items),
-      });
-    },
-    [resolveConversionSourceItems],
-  );
-
-  const addConversionFilesFromList = useCallback((fileList: FileList | File[]) => {
-    const incoming = Array.from(fileList);
-    if (incoming.length === 0) return;
-    const mapped: ConversionSourceItem[] = incoming.map((file) => {
-      const id = `conv::${buildMediaId(file)}`;
-      const isAudio = isAudioFile(file);
-      return {
-        id,
-        title: file.name,
-        isAudio,
-        file,
-      };
-    });
-    setConversionDialog((prev) => {
-      const seen = new Set(prev.sources.map((s) => s.id));
-      const merged = [...prev.sources];
-      for (const item of mapped) {
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          merged.push(item);
-        }
-      }
-      return { ...prev, open: true, sources: merged };
-    });
-  }, []);
-
-  const pickAnyFileForConversion = useCallback(async () => {
-    if (isTauri()) {
-      try {
-        const paths = await openNativeAnyFileDialog();
-        if (!paths || paths.length === 0) return;
-        const mapped: ConversionSourceItem[] = paths.map((p) => {
-          const item = createMediaItemFromPath(p, resolveWebMediaUrl(p));
-          return {
-            id: `conv::${item.id}`,
-            title: item.title,
-            isAudio: item.isAudio,
-            path: item.path,
-            url: item.url,
-          };
-        });
-        setConversionDialog((prev) => {
-          const seen = new Set(prev.sources.map((s) => s.id));
-          const merged = [...prev.sources];
-          for (const entry of mapped) {
-            if (!seen.has(entry.id)) {
-              seen.add(entry.id);
-              merged.push(entry);
-            }
-          }
-          return { ...prev, open: true, sources: merged };
-        });
-      } catch (err) {
-        reportError('No se pudo abrir el selector de archivos', err);
-      }
-      return;
-    }
-    convertFileInputRef.current?.click();
-  }, [reportError]);
-
-  const handleOpenConverterFromUi = useCallback(() => {
-    if (currentItem) {
-      openConversionDialog([currentItem], currentItem.isAudio ? 'mp3' : 'mp4');
-    } else {
-      setConversionDialog((prev) => ({
-        open: true,
-        format: prev.format,
-        sources: prev.sources,
-      }));
-    }
-  }, [currentItem, openConversionDialog]);
-
-  const handleStartConversion = useCallback(
-    (
-      sources: ConversionSourceItem[],
-      format: ConversionFormatId,
-      options: ConversionOptions,
-    ) => {
-      if (
-        conversionState &&
-        (conversionState.status === 'resolving' ||
-          conversionState.status === 'downloading' ||
-          conversionState.status === 'loading' ||
-          conversionState.status === 'converting')
-      ) {
-        showOsd('Ya hay una conversión en curso');
-        return;
-      }
-
-      void import('./ffmpegRunner')
-        .then(({ startConversionBatch }) => {
-          conversionCtrlRef.current = startConversionBatch(
-            sources,
-            format,
-            options,
-            (nextState) => {
-              setConversionState(nextState);
-              if (nextState.status === 'done') {
-                showOsd(nextState.message || 'Conversión completada');
-              } else if (nextState.status === 'error') {
-                showOsd('Error en la conversión');
-              }
-            },
-          );
-        })
-        .catch((err) => {
-          showOsd('No se pudo cargar el motor de conversión');
-          reportError('No se pudo cargar el motor de conversión', err);
-        });
-    },
-    [conversionState, reportError, showOsd],
-  );
-
   const actionStateRef = useRef({
     currentIndex,
     fullscreen,
     hasSource,
     hasVideo,
     isMpvMode,
+    needsMpvInstall,
     isPlaying,
     muted,
     playlistLength: playlist.length,
@@ -1196,6 +795,7 @@ export function App() {
     hasSource,
     hasVideo,
     isMpvMode,
+    needsMpvInstall,
     isPlaying,
     muted,
     playlistLength: playlist.length,
@@ -1229,11 +829,8 @@ export function App() {
       const el = videoRef.current;
       const snap = actionStateRef.current;
 
-      if (
-        !snap.isMpvMode &&
-        shouldAttachHtmlAudioGraph(currentItemRef.current, latestStateRef.current.compressorEnabled)
-      ) {
-        audioGraphRef.current?.unlock();
+      if (!snap.isMpvMode && !snap.needsMpvInstall) {
+        audioEngine.unlockIfNeeded();
       }
 
       switch (action.type) {
@@ -1242,9 +839,10 @@ export function App() {
             void openFilePicker();
             return;
           }
+          if (snap.needsMpvInstall) return;
           if (snap.isMpvMode) {
             const next = !snap.isPlaying;
-            void mpvApi.playPause(next).catch((err) => {
+            void videoEngine.api.playPause(next).catch((err) => {
               setIsPlaying(false);
               reportError('Error al reproducir o pausar en libmpv', err);
             });
@@ -1286,13 +884,13 @@ export function App() {
           break;
         }
         case 'SeekRelative': {
-          if (!snap.hasSource) return;
+          if (!snap.hasSource || snap.needsMpvInstall) return;
           const clock = playbackClockRef.current!;
           const nowTime = clock.getCurrentTime();
           const nowDuration = clock.getDuration();
           if (snap.isMpvMode) {
             const target = Math.max(0, Math.min(nowDuration || Infinity, nowTime + action.delta));
-            void mpvApi
+            void videoEngine.api
               .seek(action.delta, true)
               .catch((err) => reportError('Error al buscar posición en libmpv', err));
             clock.setCurrentTime(target);
@@ -1310,13 +908,13 @@ export function App() {
           break;
         }
         case 'SeekPercent': {
-          if (!snap.hasSource) return;
+          if (!snap.hasSource || snap.needsMpvInstall) return;
           const clock = playbackClockRef.current!;
           const nowDuration = clock.getDuration();
           if (snap.isMpvMode) {
             if (nowDuration > 0) {
               const target = nowDuration * (action.percent / 100);
-              void mpvApi
+              void videoEngine.api
                 .seek(target, false)
                 .catch((err) => reportError('Error al buscar posición en libmpv', err));
               clock.setCurrentTime(target);
@@ -1335,9 +933,9 @@ export function App() {
           break;
         }
         case 'FrameStep': {
-          if (!snap.hasVideo) return;
+          if (!snap.hasVideo || snap.needsMpvInstall) return;
           if (snap.isMpvMode) {
-            void mpvApi
+            void videoEngine.api
               .frameStep(action.forward)
               .catch((err) => reportError('Error al avanzar cuadro en libmpv', err));
             setIsPlaying(false);
@@ -1455,6 +1053,7 @@ export function App() {
         }
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       bumpControlsActivity,
       isDesktopTauri,
@@ -1463,6 +1062,7 @@ export function App() {
       selectPlaylistIndex,
       showOsd,
       toggleFullscreen,
+      videoEngine.api,
     ],
   );
 
@@ -1478,7 +1078,7 @@ export function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (confirmOpenRef.current || convertDialogOpenRef.current) return;
+      if (confirmOpenRef.current || conversionEngine.dialogOpenRef.current) return;
       const action = mapKeyDown(e);
       if (!action) return;
       e.preventDefault();
@@ -1486,7 +1086,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleAction]);
+  }, [conversionEngine.dialogOpenRef, handleAction]);
 
   const handleSeekRatio = useCallback(
     (ratio: number) => {
@@ -1495,7 +1095,7 @@ export function App() {
       if (isMpvMode) {
         if (nowDuration > 0) {
           const t = nowDuration * ratio;
-          void mpvApi
+          void videoEngine.api
             .seek(t, false)
             .catch((err) => reportError('Error al buscar posición en libmpv', err));
           clock.setCurrentTime(t);
@@ -1511,7 +1111,7 @@ export function App() {
         clock.setCurrentTime(t);
       }
     },
-    [isMpvMode, reportError],
+    [isMpvMode, reportError, videoEngine.api],
   );
 
   const volumeAtClientX = useCallback(
@@ -1596,8 +1196,9 @@ export function App() {
     }
   }, [handleAction]);
 
+  const showControlBar = hasSource && !needsMpvInstall;
   const showControls =
-    hasSource &&
+    showControlBar &&
     (!hasVideo ||
       !isPlaying ||
       draggingSeek ||
@@ -1605,17 +1206,18 @@ export function App() {
       drawerOpen ||
       Boolean(contextMenu) ||
       Boolean(pendingDelete) ||
-      conversionDialog.open ||
+      conversionEngine.conversionDialog.open ||
       controlsVisible);
 
   const hideCursor =
     hasVideo &&
+    !needsMpvInstall &&
     isPlaying &&
     !showControls &&
     !drawerOpen &&
     !contextMenu &&
     !pendingDelete &&
-    !conversionDialog.open;
+    !conversionEngine.conversionDialog.open;
   const selectedCount = useMemo(
     () => history.filter((h) => selectedHistoryIds.has(h.id)).length,
     [history, selectedHistoryIds],
@@ -1706,13 +1308,13 @@ export function App() {
         onChange={(e) => {
           const files = e.currentTarget.files;
           if (files && files.length > 0) {
-            addConversionFilesFromList(files);
+            conversionEngine.addFilesFromList(files);
             e.currentTarget.value = '';
           }
         }}
       />
 
-      {/* Native libmpv transparent hit-surface (desktop video) */}
+      {/* Video Engine: native libmpv transparent hit-surface (desktop video 4K60) */}
       {isMpvMode && hasVideo && (
         <div
           onClick={handleStagePrimaryClick}
@@ -1725,7 +1327,18 @@ export function App() {
         />
       )}
 
-      {/* Persistent HTML5 media element (Web Audio visualizer for audio + Web/mobile video) */}
+      {/* Video Engine: prompt to download libmpv when missing on desktop (never falls back to HTML) */}
+      {needsMpvInstall && currentItem && (
+        <LazyVideoEnginePrompt
+          title={currentItem.title}
+          installState={videoEngine.installState}
+          onDownload={() => void videoEngine.installMpv()}
+          onCancelDownload={videoEngine.cancelMpvInstall}
+          onCloseVideo={resetPlayer}
+        />
+      )}
+
+      {/* Audio Engine (HTML5 + Web Audio visualizer) & Web-browser HTML5 video */}
       <video
         ref={videoRef}
         crossOrigin="anonymous"
@@ -1737,36 +1350,23 @@ export function App() {
           }
         }}
         onLoadedMetadata={(e) => {
-          if (isMpvModeRef.current) return;
-          const el = e.currentTarget;
-          playbackClockRef.current?.setDuration(Number.isFinite(el.duration) ? el.duration : 0);
+          if (isMpvModeRef.current || !isHtmlEngineActive) return;
+          audioEngine.handleLoadedMetadata(e.currentTarget.duration);
         }}
         onTimeUpdate={(e) => {
-          if (isMpvModeRef.current) return;
-          playbackClockRef.current?.setCurrentTime(e.currentTarget.currentTime);
+          if (isMpvModeRef.current || !isHtmlEngineActive) return;
+          audioEngine.handleTimeUpdate(e.currentTarget.currentTime);
         }}
         onPlay={() => {
-          if (!isMpvModeRef.current) {
-            if (
-              audioGraphRef.current?.isAttached() ||
-              shouldAttachHtmlAudioGraph(
-                currentItemRef.current,
-                latestStateRef.current.compressorEnabled,
-              )
-            ) {
-              audioGraphRef.current?.resume();
-            }
-            setIsPlaying(true);
-          }
+          if (isMpvModeRef.current || !isHtmlEngineActive) return;
+          audioEngine.handlePlayEvent();
         }}
         onPause={() => {
-          if (!isMpvModeRef.current) {
-            audioGraphRef.current?.scheduleIdleSuspend();
-            setIsPlaying(false);
-          }
+          if (isMpvModeRef.current || !isHtmlEngineActive) return;
+          audioEngine.handlePauseEvent();
         }}
         onEnded={() => {
-          if (isMpvModeRef.current) return;
+          if (isMpvModeRef.current || !isHtmlEngineActive) return;
           setIsPlaying(false);
           if (!looping && playlist.length > 1) {
             const nextIdx = (currentIndex + 1) % playlist.length;
@@ -1774,7 +1374,7 @@ export function App() {
           }
         }}
         onError={(e) => {
-          if (isMpvModeRef.current || !currentItem) return;
+          if (isMpvModeRef.current || !isHtmlEngineActive || !currentItem) return;
           if (!e.currentTarget.getAttribute('src')) return;
           const mediaError = e.currentTarget.error;
           const title = formatMediaPlaybackError(mediaError?.code, currentItem.isAudio);
@@ -1782,26 +1382,10 @@ export function App() {
             mediaError?.message?.trim() ||
             `MediaError code ${mediaError?.code ?? 'desconocido'} — ${currentItem.title}`;
           setIsPlaying(false);
-          if (
-            shouldAllowMpvFallbackOnError(
-              mpvAvailableRef.current,
-              currentItem,
-              mpvFallbackIds,
-              htmlFallbackIdsRef.current,
-            )
-          ) {
-            reportError(`${title} — intentando libmpv`, detail);
-            setMpvFallbackIds((prev) => {
-              const next = new Set(prev);
-              next.add(currentItem.id);
-              return next;
-            });
-            return;
-          }
           showOsd(title);
           reportError(title, detail);
         }}
-        className={!isMpvMode && hasVideo ? 'size-full object-contain bg-canvas block' : 'hidden'}
+        className={playbackBackend === 'video-html-web' ? 'size-full object-contain bg-canvas block' : 'hidden'}
       />
 
       {/* Empty Stage */}
@@ -1811,7 +1395,7 @@ export function App() {
           selectedIds={selectedHistoryIds}
           showFloatingHistoryButton={showHistoryButton}
           onOpenFile={() => void openFilePicker()}
-          onConvertFile={handleOpenConverterFromUi}
+          onConvertFile={conversionEngine.openFromUi}
           onSelectHistory={openHistoryEntry}
           onToggleSelected={toggleSelectHistoryItem}
           onClearSelection={clearHistorySelection}
@@ -1824,8 +1408,8 @@ export function App() {
         />
       )}
 
-      {/* Now-Playing Top Bar (video only; audio uses center stage title) */}
-      {hasSource && hasVideo && currentItem && (
+      {/* Now-Playing Top Bar (active video only; audio uses center stage title) */}
+      {hasSource && hasVideo && !needsMpvInstall && currentItem && (
         <header
           className={`pointer-events-none fixed top-0 inset-x-0 z-20 pl-5 pt-[max(1rem,env(safe-area-inset-top))] pb-4 flex items-center justify-between gap-4 transition-opacity duration-100 bg-gradient-to-b from-black/75 to-transparent ${
             showHistoryButton ? 'pr-36' : 'pr-5'
@@ -1853,7 +1437,7 @@ export function App() {
             playlist.length > 1 ? `Pista ${currentIndex + 1} de ${playlist.length}` : 'Pista de audio'
           }
           compressorEnabled={compressorEnabled}
-          audioGraph={audioGraphRef.current}
+          audioGraph={audioEngine.audioGraphRef.current}
           mode={visualizerMode}
           palette={visualizerPalette}
           sensitivity={visualizerSensitivity}
@@ -1917,7 +1501,7 @@ export function App() {
           history={history}
           currentItemId={currentItem?.id ?? null}
           selectedIds={selectedHistoryIds}
-          hasBottomBar={hasSource}
+          hasBottomBar={showControlBar}
           usingMouse={usingMouse}
           onSelectEntry={openHistoryEntry}
           onToggleSelected={toggleSelectHistoryItem}
@@ -1960,10 +1544,10 @@ export function App() {
           onRemoveSelectedHistory={requestRemoveSelectedHistory}
           onClearHistory={requestClearHistory}
           onClearSelection={clearHistorySelection}
-          onConvert={openConversionDialog}
+          onConvert={conversionEngine.openDialog}
           onOpenConvertFile={() => {
-            setConversionDialog({ open: true, format: 'mp3', sources: [] });
-            void pickAnyFileForConversion();
+            conversionEngine.openEmptyAndPick();
+            void conversionEngine.pickAnyFile();
           }}
           onSelectVisualizerMode={(m) => {
             setVisualizerMode(m);
@@ -1984,31 +1568,25 @@ export function App() {
         />
       )}
 
-      {/* FFmpeg Conversion Configuration Dialog */}
-      {conversionDialog.open && (
+      {/* Independent Conversion Module: FFmpeg Dialog & Progress Panel */}
+      {conversionEngine.conversionDialog.open && (
         <LazyConversionDialog
-          open={conversionDialog.open}
-          initialFormat={conversionDialog.format}
-          sources={conversionDialog.sources}
-          onPickMoreFiles={() => void pickAnyFileForConversion()}
-          onAddDroppedFiles={addConversionFilesFromList}
-          onRemoveSource={(id) =>
-            setConversionDialog((prev) => ({
-              ...prev,
-              sources: prev.sources.filter((s) => s.id !== id),
-            }))
-          }
-          onStart={handleStartConversion}
-          onClose={() => setConversionDialog((prev) => ({ ...prev, open: false }))}
+          open={conversionEngine.conversionDialog.open}
+          initialFormat={conversionEngine.conversionDialog.format}
+          sources={conversionEngine.conversionDialog.sources}
+          onPickMoreFiles={() => void conversionEngine.pickAnyFile()}
+          onAddDroppedFiles={conversionEngine.addFilesFromList}
+          onRemoveSource={conversionEngine.removeSource}
+          onStart={conversionEngine.startBatch}
+          onClose={conversionEngine.closeDialog}
         />
       )}
 
-      {/* FFmpeg Conversion Progress Panel */}
-      {conversionState && (
+      {conversionEngine.conversionState && (
         <LazyConversionPanel
-          state={conversionState}
-          onCancel={() => conversionCtrlRef.current?.cancel()}
-          onDismiss={() => setConversionState(null)}
+          state={conversionEngine.conversionState}
+          onCancel={conversionEngine.cancelBatch}
+          onDismiss={conversionEngine.dismissStatus}
         />
       )}
 
@@ -2025,7 +1603,7 @@ export function App() {
         </div>
       )}
 
-      {hasSource && (
+      {showControlBar && (
         <LazyPlayerControlBar
           hasVideo={hasVideo}
           isPlaying={isPlaying}
@@ -2048,14 +1626,14 @@ export function App() {
           onVolumeAtClientX={volumeAtClientX}
           onAction={handleAction}
           onCycleSpeed={cycleSpeed}
-          onOpenConverter={handleOpenConverterFromUi}
+          onOpenConverter={conversionEngine.openFromUi}
         />
       )}
 
       {activeError && (
         <ErrorBanner
           error={activeError}
-          hasBottomBar={hasSource}
+          hasBottomBar={showControlBar}
           onDismiss={clearError}
         />
       )}
