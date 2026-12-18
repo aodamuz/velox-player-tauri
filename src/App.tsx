@@ -3,7 +3,7 @@ import type {
   TargetedMouseEvent,
   TargetedWheelEvent,
 } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isTauri } from '@tauri-apps/api/core';
 import { EmptyStage } from './components/player/EmptyStage';
 import { ErrorBanner, type ActiveErrorState } from './components/feedback/ErrorBanner';
@@ -265,7 +265,14 @@ export function App() {
   const isMpvModeRef = useRef<boolean>(false);
   isMpvModeRef.current = isMpvMode;
   const transparentMpvSurface =
-    shouldUseTransparentWebview(isMpvMode, hasVideo) && !showVideoPrompt;
+    shouldUseTransparentWebview(isMpvMode, hasVideo, videoEngine.surfaceReady) &&
+    !showVideoPrompt;
+
+  // Keep root CSS transparency synchronized synchronously before paint so neither
+  // audio->video nor video->audio can expose the desktop for even a single frame.
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('velox-mpv-video', transparentMpvSurface);
+  }, [transparentMpvSurface]);
 
   useEffect(() => {
     setMpvActiveHint(isMpvMode);

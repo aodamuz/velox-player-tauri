@@ -15,18 +15,20 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BLACK_BRUSH, ClientToScreen, GetStockObject, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+    BLACK_BRUSH, ClientToScreen, GetStockObject, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW,
+    RedrawWindow,
 };
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    IsIconic, IsWindow, IsWindowVisible, IsZoomed, MA_NOACTIVATE, RegisterClassW, SIZE_MINIMIZED,
-    SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WINDOWPOS, WM_ACTIVATE, WM_CLOSE, WM_ERASEBKGND,
-    WM_MOUSEACTIVATE, WM_MOVE, WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED,
-    WNDCLASSW, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
+    GetClientRect, GetWindowLongPtrW, IsIconic, IsWindow, IsWindowVisible, IsZoomed, MA_NOACTIVATE,
+    RegisterClassW, SIZE_MINIMIZED, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    WINDOWPOS, WM_ACTIVATE, WM_CLOSE, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_MOVE, WM_NCDESTROY,
+    WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 /// Transparent Volume Leveler (zero-saturation loudness normalizer + peak safety guard):
@@ -49,6 +51,7 @@ pub struct MpvPlaybackState {
     pub duration: f64,
     pub is_playing: bool,
     pub eof_reached: bool,
+    pub vo_configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -244,6 +247,7 @@ unsafe fn hide_win32_backing(
 
     if should_hide && unsafe { IsWindow(backing_hwnd) } != 0 {
         unsafe {
+            SetWindowLongPtrW(backing_hwnd, GWLP_USERDATA, 0);
             ShowWindow(backing_hwnd, SW_HIDE);
         }
     }
@@ -257,8 +261,15 @@ unsafe extern "system" fn win32_backing_wndproc(
 ) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
-        // Skip GDI background erase so active libmpv GPU swapchain frames do not flash.
-        WM_ERASEBKGND => 1,
+        // Erase with solid BLACK_BRUSH until libmpv VO is configured, then skip GDI erase
+        // so active libmpv GPU swapchain frames do not flash.
+        WM_ERASEBKGND => {
+            if unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } != 0 {
+                1
+            } else {
+                unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
+            }
+        }
         WM_CLOSE => 0,
         _ => unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) },
     }
@@ -487,6 +498,15 @@ unsafe fn sync_win32_backing(
 
             // Place the unowned WS_POPUP video window directly behind the transparent WebView2 host.
             SetWindowPos(backing_hwnd, parent_hwnd, pt.x, pt.y, width, height, flags);
+            if need_show && GetWindowLongPtrW(backing_hwnd, GWLP_USERDATA) == 0 {
+                // Synchronously paint the backing surface solid black before WebView2 turns transparent.
+                RedrawWindow(
+                    backing_hwnd,
+                    null(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW,
+                );
+            }
         }
     }
 }
@@ -647,6 +667,8 @@ impl MpvState {
                 init.set_option_str("input-default-bindings", "no")?;
                 init.set_option_str("input-vo-keyboard", "no")?;
                 init.set_option_str("audio-display", "no")?;
+                let _ = init.set_option_str("background", "color");
+                let _ = init.set_option_str("background-color", "#08090d");
                 Ok(())
             })
         };
@@ -675,11 +697,14 @@ impl MpvState {
         let poller_mpv = Arc::clone(&mpv_arc);
         let poller_wake = Arc::clone(&wake);
         let poller_app = app.clone();
+        let poller_backing_hwnd = surface.backing_hwnd;
         let poller_handle = std::thread::spawn(move || {
             let mut last_eof = false;
             let mut last_time = f64::NAN;
             let mut last_duration = f64::NAN;
             let mut last_playing: Option<bool> = None;
+            let mut last_vo_configured = false;
+            let mut vo_wait_ticks: u32 = 0;
 
             loop {
                 let should_reset_cache = {
@@ -687,7 +712,11 @@ impl MpvState {
                         Ok(g) => g,
                         Err(_) => break,
                     };
-                    while !sig.stop && ((!sig.active_media || !sig.playing) && !sig.force_poll) {
+                    let waiting_for_vo = !last_vo_configured && vo_wait_ticks < 60;
+                    while !sig.stop
+                        && ((!sig.active_media || (!sig.playing && !waiting_for_vo))
+                            && !sig.force_poll)
+                    {
                         sig = match poller_wake.cvar.wait(sig) {
                             Ok(g) => g,
                             Err(_) => return,
@@ -705,10 +734,13 @@ impl MpvState {
                     last_time = f64::NAN;
                     last_duration = f64::NAN;
                     last_playing = None;
+                    last_vo_configured = false;
+                    vo_wait_ticks = 0;
                     continue;
                 }
 
                 let mut is_playing = false;
+                let mut vo_configured = false;
                 let mut state_to_emit: Option<MpvPlaybackState> = None;
                 let mut errors_to_emit: Vec<String> = Vec::new();
                 if let Ok(mpv) = poller_mpv.lock() {
@@ -726,12 +758,23 @@ impl MpvState {
                     let duration = mpv.get_property_f64("duration").unwrap_or(0.0);
                     let paused = mpv.get_property_bool("pause").unwrap_or(true);
                     let eof = mpv.get_property_bool("eof-reached").unwrap_or(false);
+                    vo_configured = mpv.get_property_bool("vo-configured").unwrap_or(true);
+
+                    if vo_configured && !last_vo_configured {
+                        unsafe {
+                            let bh = poller_backing_hwnd as HWND;
+                            if IsWindow(bh) != 0 {
+                                SetWindowLongPtrW(bh, GWLP_USERDATA, 1);
+                            }
+                        }
+                    }
 
                     let eof_edge = eof && !last_eof;
                     last_eof = eof;
                     is_playing = !paused && !eof;
 
                     let changed = eof_edge
+                        || last_vo_configured != vo_configured
                         || last_playing != Some(is_playing)
                         || !last_time.is_finite()
                         || (current_time - last_time).abs() >= 0.04
@@ -742,11 +785,13 @@ impl MpvState {
                         last_time = current_time;
                         last_duration = duration;
                         last_playing = Some(is_playing);
+                        last_vo_configured = vo_configured;
                         state_to_emit = Some(MpvPlaybackState {
                             current_time,
                             duration,
                             is_playing,
                             eof_reached: eof_edge,
+                            vo_configured,
                         });
                     }
                 }
@@ -772,12 +817,28 @@ impl MpvState {
                     let _ = poller_app.emit("mpv://state", state);
                 }
 
+                if vo_configured {
+                    vo_wait_ticks = 0;
+                }
+
                 if let Ok(mut sig) = poller_wake.state.lock() {
                     sig.playing = is_playing;
-                    if !sig.stop && sig.active_media && sig.playing && !sig.force_poll {
+                    let keep_polling_vo = !vo_configured && vo_wait_ticks < 60;
+                    if !sig.stop
+                        && sig.active_media
+                        && (sig.playing || keep_polling_vo)
+                        && !sig.force_poll
+                    {
+                        // Poll every ~16ms briefly while waiting for the first VO frame, then 120ms.
+                        let wait_ms = if keep_polling_vo {
+                            vo_wait_ticks += 1;
+                            16
+                        } else {
+                            120
+                        };
                         let _ = poller_wake
                             .cvar
-                            .wait_timeout(sig, Duration::from_millis(120));
+                            .wait_timeout(sig, Duration::from_millis(wait_ms));
                     }
                 }
             }
@@ -858,6 +919,7 @@ impl MpvState {
         {
             let active_video = ctrl.active_video.load(Ordering::Acquire);
             if active_video {
+                ctrl.surface.set_visible(true);
                 if let Err(e) = window.set_background_color(Some(VELOX_TRANSPARENT_BG)) {
                     let _ = window.emit(
                         "mpv://error",
@@ -869,12 +931,12 @@ impl MpvState {
                         },
                     );
                 }
-                ctrl.surface.set_visible(true);
+                force_redraw_window(window);
             } else {
-                ctrl.surface.set_visible(false);
                 let _ = window.set_background_color(Some(VELOX_IDLE_BG));
+                force_redraw_window(window);
+                ctrl.surface.set_visible(false);
             }
-            force_redraw_window(window);
         }
     }
 }
@@ -916,6 +978,7 @@ pub fn mpv_load(
     ctrl.active_video.store(video_mode, Ordering::Release);
 
     if video_mode {
+        ctrl.surface.set_visible(true);
         if let Err(e) = window.set_background_color(Some(VELOX_TRANSPARENT_BG)) {
             let _ = app.emit(
                 "mpv://error",
@@ -927,12 +990,12 @@ pub fn mpv_load(
                 },
             );
         }
-        ctrl.surface.set_visible(true);
+        force_redraw_window(&window);
     } else {
-        ctrl.surface.set_visible(false);
         let _ = window.set_background_color(Some(VELOX_IDLE_BG));
+        force_redraw_window(&window);
+        ctrl.surface.set_visible(false);
     }
-    force_redraw_window(&window);
 
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     let load_res = mpv
@@ -940,9 +1003,9 @@ pub fn mpv_load(
         .and_then(|_| mpv.set_property_bool("pause", false));
     if let Err(e) = load_res {
         ctrl.active_video.store(false, Ordering::Release);
-        ctrl.surface.set_visible(false);
         let _ = window.set_background_color(Some(VELOX_IDLE_BG));
         force_redraw_window(&window);
+        ctrl.surface.set_visible(false);
         return Err(format!("Error al cargar en libmpv: {e}"));
     }
 

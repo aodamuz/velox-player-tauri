@@ -6,6 +6,7 @@ export interface MpvStatePayload {
   duration: number;
   isPlaying: boolean;
   eofReached: boolean;
+  voConfigured?: boolean;
 }
 
 export interface MpvErrorPayload {

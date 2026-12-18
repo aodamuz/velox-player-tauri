@@ -24,8 +24,20 @@ export function createIdlePlaybackSnapshot(): PlaybackUiSnapshot {
   };
 }
 
-export function shouldUseTransparentWebview(isMpvMode: boolean, hasVideo: boolean): boolean {
-  return isMpvMode && hasVideo;
+export function shouldUseTransparentWebview(
+  isMpvMode: boolean,
+  hasVideo: boolean,
+  surfaceReady = true,
+): boolean {
+  return isMpvMode && hasVideo && surfaceReady;
+}
+
+export function shouldRevealMpvSurface(
+  active: boolean,
+  loadResolved: boolean,
+  voConfigured: boolean,
+): boolean {
+  return active && loadResolved && voConfigured;
 }
 
 export function shouldUseMpvForMedia(

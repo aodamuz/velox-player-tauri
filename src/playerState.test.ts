@@ -14,6 +14,7 @@ import {
   shouldAllowMpvFallbackOnError,
   shouldAttachHtmlAudioGraph,
   shouldBlockHtmlVideoOnDesktop,
+  shouldRevealMpvSurface,
   shouldShowHistoryButton,
   shouldShowVideoEnginePrompt,
   shouldShutdownMpv,
@@ -37,11 +38,18 @@ test('createIdlePlaybackSnapshot resets playback to clean non-paused idle state'
   assert.equal(snap.osdVisible, false);
 });
 
-test('shouldUseTransparentWebview is only true when mpv mode has an active video', () => {
+test('shouldUseTransparentWebview is only true when mpv mode has an active video and ready surface', () => {
   assert.equal(shouldUseTransparentWebview(true, true), true);
-  assert.equal(shouldUseTransparentWebview(true, false), false);
-  assert.equal(shouldUseTransparentWebview(false, true), false);
-  assert.equal(shouldUseTransparentWebview(false, false), false);
+  assert.equal(shouldUseTransparentWebview(true, true, true), true);
+  assert.equal(shouldUseTransparentWebview(true, true, false), false);
+  assert.equal(shouldUseTransparentWebview(true, false, true), false);
+  assert.equal(shouldUseTransparentWebview(false, true, true), false);
+  assert.equal(shouldUseTransparentWebview(false, false, false), false);
+
+  assert.equal(shouldRevealMpvSurface(true, true, true), true);
+  assert.equal(shouldRevealMpvSurface(true, true, false), false);
+  assert.equal(shouldRevealMpvSurface(true, false, true), false);
+  assert.equal(shouldRevealMpvSurface(false, true, true), false);
 });
 
 test('shouldUseMpvForMedia keeps ALL audio on HTML/JS and routes desktop video to libmpv', () => {

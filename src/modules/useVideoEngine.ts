@@ -13,6 +13,7 @@ import {
   formatErrorDetail,
   isFatalMpvInitError,
   isVideoEngineInstallBusy,
+  shouldRevealMpvSurface,
   shouldShutdownMpv,
 } from '../playerState';
 import type { MediaItem } from '../playlist';
@@ -61,6 +62,7 @@ export function useVideoEngine({
   onReportError,
 }: UseVideoEngineParams) {
   const [mpvAvailable, setMpvAvailable] = useState<boolean>(false);
+  const [surfaceReady, setSurfaceReady] = useState<boolean>(false);
   const [installState, setInstallState] = useState<VideoEngineInstallState>(IDLE_INSTALL_STATE);
   const isBusyInstalling = isVideoEngineInstallBusy(installState.status);
 
@@ -68,9 +70,12 @@ export function useVideoEngine({
   mpvAvailableRef.current = mpvAvailable;
   const activeRef = useRef<boolean>(active);
   activeRef.current = active;
+  const surfaceReadyRef = useRef<boolean>(false);
+  surfaceReadyRef.current = surfaceReady;
   const sessionActiveRef = useRef<boolean>(false);
   const awaitingInitRef = useRef<boolean>(false);
   const loadResolvedRef = useRef<boolean>(false);
+  const lastVoConfiguredRef = useRef<boolean>(false);
   const initFinishTimerRef = useRef<number | null>(null);
   const listenerUnlistenRef = useRef<(() => void) | null>(null);
   const errorUnlistenRef = useRef<(() => void) | null>(null);
@@ -105,11 +110,29 @@ export function useVideoEngine({
     }
   }, []);
 
+  const resetSurfaceReady = useCallback(() => {
+    loadResolvedRef.current = false;
+    lastVoConfiguredRef.current = false;
+    if (surfaceReadyRef.current) {
+      surfaceReadyRef.current = false;
+      setSurfaceReady(false);
+    }
+  }, []);
+
+  const markSurfaceReadyIfAllowed = useCallback(() => {
+    if (
+      !surfaceReadyRef.current &&
+      shouldRevealMpvSurface(activeRef.current, loadResolvedRef.current, lastVoConfiguredRef.current)
+    ) {
+      surfaceReadyRef.current = true;
+      setSurfaceReady(true);
+    }
+  }, []);
+
   const completePendingInit = useCallback(() => {
     if (!awaitingInitRef.current) return;
     clearInitTimer();
     awaitingInitRef.current = false;
-    loadResolvedRef.current = false;
     setInstallState(IDLE_INSTALL_STATE);
     latestRef.current.onShowOsd('Motor de video 4K60 listo');
   }, [clearInitTimer]);
@@ -192,6 +215,10 @@ export function useVideoEngine({
           if (!activeRef.current) return;
           playbackClockRef.current?.set(s.currentTime, s.duration);
           latestRef.current.onPlayingChange(s.isPlaying);
+          if (typeof s.voConfigured === 'boolean') {
+            lastVoConfiguredRef.current = s.voConfigured;
+            markSurfaceReadyIfAllowed();
+          }
           if (awaitingInitRef.current && loadResolvedRef.current) {
             completePendingInit();
           }
@@ -224,13 +251,7 @@ export function useVideoEngine({
     });
 
     return listenerPromiseRef.current;
-  }, [clearInitTimer, completePendingInit, playbackClockRef]);
-
-  // Toggle transparent webview strictly while libmpv actively renders video behind it
-  // and no install/initialization overlay is still covering the stage.
-  useEffect(() => {
-    document.documentElement.classList.toggle('velox-mpv-video', active && !isBusyInstalling);
-  }, [active, isBusyInstalling]);
+  }, [clearInitTimer, completePendingInit, markSurfaceReadyIfAllowed, playbackClockRef]);
 
   // Granular property sync while native video is active
   useEffect(() => {
@@ -264,14 +285,18 @@ export function useVideoEngine({
   // Load desktop video exclusively in libmpv, or shut down libmpv cleanly when leaving video mode
   useEffect(() => {
     if (!active || !currentItem || !currentItem.path) {
+      resetSurfaceReady();
       if (shouldShutdownMpv(sessionActiveRef.current, false)) {
         sessionActiveRef.current = false;
         void mpvApi
           .stop()
           .catch((err) => onReportError('Error al detener libmpv', err));
-        document.documentElement.classList.remove('velox-mpv-video');
       }
       return;
+    }
+
+    if (!sessionActiveRef.current) {
+      resetSurfaceReady();
     }
 
     let cancelled = false;
@@ -281,6 +306,8 @@ export function useVideoEngine({
       sessionActiveRef.current = true;
       await mpvApi.load(currentItem.path!, true);
       if (cancelled) return;
+      loadResolvedRef.current = true;
+      markSurfaceReadyIfAllowed();
       const latest = latestRef.current;
       void mpvApi
         .setVolume(latest.volume, latest.muted)
@@ -296,7 +323,6 @@ export function useVideoEngine({
         .catch((err) => onReportError('Error en nivelador de audio (libmpv)', err));
 
       if (awaitingInitRef.current) {
-        loadResolvedRef.current = true;
         setInstallState((prev) => ({
           status: 'initializing',
           downloadedBytes: prev.downloadedBytes,
@@ -313,9 +339,8 @@ export function useVideoEngine({
       if (cancelled) return;
       clearInitTimer();
       awaitingInitRef.current = false;
-      loadResolvedRef.current = false;
+      resetSurfaceReady();
       sessionActiveRef.current = false;
-      document.documentElement.classList.remove('velox-mpv-video');
       onPlayingChange(false);
 
       if (isFatalMpvInitError(err)) {
@@ -356,15 +381,14 @@ export function useVideoEngine({
   const stop = useCallback(() => {
     clearInitTimer();
     awaitingInitRef.current = false;
-    loadResolvedRef.current = false;
-    document.documentElement.classList.remove('velox-mpv-video');
+    resetSurfaceReady();
     if (shouldShutdownMpv(sessionActiveRef.current, false)) {
       sessionActiveRef.current = false;
       void mpvApi
         .stop()
         .catch((err) => onReportError('Error al detener libmpv', err));
     }
-  }, [clearInitTimer, onReportError]);
+  }, [clearInitTimer, onReportError, resetSurfaceReady]);
 
   const installMpv = useCallback(async () => {
     clearInitTimer();
@@ -427,6 +451,7 @@ export function useVideoEngine({
   return {
     mpvAvailable,
     mpvAvailableRef,
+    surfaceReady,
     installState,
     isBusyInstalling,
     installMpv,
