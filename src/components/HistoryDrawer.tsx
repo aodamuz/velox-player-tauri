@@ -187,7 +187,7 @@ function HistoryDrawerInner({
         hasBottomBar
           ? 'bottom-[max(6.25rem,calc(env(safe-area-inset-bottom)+5.5rem))]'
           : 'bottom-[max(0.875rem,env(safe-area-inset-bottom))]'
-      } w-84 max-w-drawer-max rounded-2xl bg-drawer/96 border border-border-strong shadow-2xl flex flex-col z-30`}
+      } w-84 max-w-drawer-max rounded-2xl bg-drawer/96 border border-border-strong shadow-2xl flex flex-col z-40`}
     >
       <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-border-subtle">
         <div className="flex items-center gap-2.5 min-w-0">

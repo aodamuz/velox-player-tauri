@@ -117,6 +117,23 @@ export async function openNativeAnyFileDialog(): Promise<string[] | null> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
+export async function openNativeImageDialog(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const { open: openDialog } = await import('@tauri-apps/plugin-dialog');
+  const selected = await openDialog({
+    multiple: false,
+    directory: false,
+    filters: [
+      {
+        name: 'Images',
+        extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'],
+      },
+    ],
+  });
+  if (!selected) return null;
+  return Array.isArray(selected) ? (selected[0] ?? null) : selected;
+}
+
 export function resolveWebMediaUrl(path: string): string {
   return isTauri() ? convertFileSrc(path) : path;
 }

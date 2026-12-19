@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAudioImageInputArgs,
   buildCoverExtractArgs,
   buildCoverFilename,
   buildFfmpegArgs,
   buildFfmpegCodecArgs,
   buildOutputFilename,
+  buildVideoFrameExtractArgs,
   clampContextMenuPosition,
+  computeVideoCoverSeekSecs,
   CONVERSION_FORMATS,
   DEFAULT_CONVERSION_OPTIONS,
   formatBytes,
@@ -17,6 +20,7 @@ import {
   parseFfmpegProbeStderr,
   resolveContextTarget,
   sanitizeConversionOptions,
+  STILL_IMAGE_FPS,
   validateConversionOptions,
 } from './converter';
 
@@ -301,6 +305,25 @@ Input #0, matroska,webm, from 'clip.mkv':
   assert.equal(mkvInfo.fps, 29.97);
   assert.equal(mkvInfo.videoCodec, 'h264');
   assert.equal(mkvInfo.audioCodec, 'opus');
+
+  // FFmpeg 5/6/7/8 includes hex stream IDs like [0x1] before (lang)
+  const ff5Mp4Stderr = `
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 118 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1280x720, 35 kb/s, 30 fps, 30 tbr
+  Stream #0:1[0x2](eng): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 73 kb/s
+  Stream #0:2[0x0]: Video: mjpeg (Baseline), yuvj420p, 1280x720, 90k tbr (attached pic)
+`;
+  const ff5Info = parseFfmpegProbeStderr(ff5Mp4Stderr);
+  assert.equal(ff5Info.hasVideo, true);
+  assert.equal(ff5Info.hasAudio, true);
+  assert.equal(ff5Info.hasCoverArt, true);
+  assert.equal(ff5Info.coverArtStreamIndex, 2);
+  assert.equal(ff5Info.durationSecs, 10);
+  assert.equal(ff5Info.width, 1280);
+  assert.equal(ff5Info.height, 720);
+  assert.equal(ff5Info.videoCodec, 'h264');
+  assert.equal(ff5Info.audioCodec, 'aac');
 });
 
 test('validateConversionOptions and sanitizeConversionOptions protect invalid inputs', () => {
@@ -337,4 +360,200 @@ test('clampContextMenuPosition keeps menu inside viewport and flips submenu near
   assert.equal(nearBottomRight.x, 1280 - 220 - 8);
   assert.equal(nearBottomRight.y, 720 - 160 - 8);
   assert.equal(nearBottomRight.openSubmenuLeft, true);
+});
+
+test('buildAudioImageInputArgs keeps FPS at 1 and matches audio duration safely', () => {
+  assert.equal(STILL_IMAGE_FPS, 1);
+
+  assert.deepEqual(buildAudioImageInputArgs('/tmp/cover.png', 183.42), [
+    '-loop',
+    '1',
+    '-framerate',
+    '1',
+    '-t',
+    '183',
+    '-i',
+    '/tmp/cover.png',
+  ]);
+
+  assert.deepEqual(buildAudioImageInputArgs('/tmp/cover.jpg', 5.92), [
+    '-loop',
+    '1',
+    '-framerate',
+    '1',
+    '-t',
+    '5',
+    '-i',
+    '/tmp/cover.jpg',
+  ]);
+
+  // Sub-second clips omit -loop 1 to avoid hanging FFmpeg.
+  assert.deepEqual(buildAudioImageInputArgs('/tmp/cover.png', 0.4), [
+    '-framerate',
+    '1',
+    '-i',
+    '/tmp/cover.png',
+  ]);
+
+  // Unknown duration keeps -loop 1 (paired with -shortest in codec args).
+  assert.deepEqual(buildAudioImageInputArgs('/tmp/cover.png', null), [
+    '-loop',
+    '1',
+    '-framerate',
+    '1',
+    '-i',
+    '/tmp/cover.png',
+  ]);
+});
+
+test('buildFfmpegArgs encodes audio + static image into 1 fps MP4 preserving audio duration and metadata', () => {
+  const probe = {
+    durationSecs: 183.42,
+    hasVideo: false,
+    hasAudio: true,
+    hasCoverArt: true,
+    coverArtStreamIndex: 1,
+    coverArtCodec: 'mjpeg',
+  };
+
+  const extraInputs = buildAudioImageInputArgs('cover.jpg', probe.durationSecs);
+  const args = buildFfmpegArgs(
+    'song.flac',
+    'song.mp4',
+    'mp4',
+    true,
+    true,
+    {
+      preserveMetadata: true,
+      mp4VideoMode: 'copy', // Must fall back to H.264 encode when image input is provided
+      mp4Crf: 22,
+      mp4Resolution: '1080p',
+      mp4AudioBitrateKbps: 256,
+    },
+    probe,
+    extraInputs,
+    { hasImageInput: true },
+  );
+
+  assert.deepEqual(args.slice(0, 10), [
+    '-i',
+    'song.flac',
+    '-loop',
+    '1',
+    '-framerate',
+    '1',
+    '-t',
+    '183',
+    '-i',
+    'cover.jpg',
+  ]);
+  assert.equal(args.includes('-map_metadata'), true);
+  assert.equal(args.includes('1:v:0'), true);
+  assert.equal(args.includes('0:a:0'), true);
+  assert.equal(args.includes('libx264'), true);
+  assert.equal(args.includes('-tune'), true);
+  assert.equal(args.includes('stillimage'), true);
+  assert.equal(args.includes('yuv420p'), true);
+  assert.equal(args[args.indexOf('-r') + 1], '1');
+  assert.equal(args.includes('-crf'), true);
+  assert.equal(args.includes('22'), true);
+  assert.equal(args.some((a) => a.includes('scale=-2:') && a.includes('1080')), true);
+  assert.equal(args.includes('aac'), true);
+  assert.equal(args.includes('256k'), true);
+  assert.equal(args.includes('-shortest'), false);
+  assert.equal(args.includes('-t'), true);
+
+  // Sub-second clip sets output -t to exact audio duration.
+  const shortProbe = { durationSecs: 0.45, hasVideo: false, hasAudio: true, hasCoverArt: false };
+  const shortArgs = buildFfmpegArgs(
+    'bip.wav',
+    'bip.mp4',
+    'mp4',
+    true,
+    true,
+    DEFAULT_CONVERSION_OPTIONS,
+    shortProbe,
+    buildAudioImageInputArgs('cover.png', shortProbe.durationSecs),
+    { hasImageInput: true },
+  );
+  assert.equal(shortArgs.includes('-loop'), false);
+  assert.equal(shortArgs[shortArgs.indexOf('-t') + 1], '0.450');
+
+  // Unknown duration falls back to -shortest.
+  const unknownProbe = { hasVideo: false, hasAudio: true, hasCoverArt: false };
+  const unknownArgs = buildFfmpegCodecArgs(
+    'mp4',
+    true,
+    true,
+    DEFAULT_CONVERSION_OPTIONS,
+    unknownProbe,
+    { hasImageInput: true },
+  );
+  assert.equal(unknownArgs.includes('-shortest'), true);
+});
+
+test('buildFfmpegCodecArgs embeds extracted video frame as MP3 cover only when preserveMetadata is enabled', () => {
+  const videoProbe = { durationSecs: 120, hasVideo: true, hasAudio: true, hasCoverArt: false };
+
+  const withCover = buildFfmpegCodecArgs(
+    'mp3',
+    false,
+    true,
+    { preserveMetadata: true, extractVideoFrameAsCover: true, mp3Mode: 'cbr', mp3BitrateKbps: 192 },
+    videoProbe,
+    { hasExternalCoverInput: true },
+  );
+  assert.equal(withCover.includes('-map_metadata'), true);
+  assert.equal(withCover[withCover.indexOf('-map_metadata') + 1], '0');
+  assert.equal(withCover.includes('-id3v2_version'), true);
+  assert.equal(withCover.includes('0:a:0'), true);
+  assert.equal(withCover.includes('1:v:0'), true);
+  assert.equal(withCover.includes('-c:v'), true);
+  assert.equal(withCover.includes('attached_pic'), true);
+  assert.equal(withCover.includes('-vn'), false);
+
+  const withoutMetadata = buildFfmpegCodecArgs(
+    'mp3',
+    false,
+    true,
+    { preserveMetadata: false, extractVideoFrameAsCover: true },
+    videoProbe,
+    { hasExternalCoverInput: true },
+  );
+  assert.equal(withoutMetadata[withoutMetadata.indexOf('-map_metadata') + 1], '-1');
+  assert.equal(withoutMetadata.includes('1:v:0'), false);
+  assert.equal(withoutMetadata.includes('attached_pic'), false);
+  assert.equal(withoutMetadata.includes('-vn'), true);
+});
+
+test('computeVideoCoverSeekSecs and buildVideoFrameExtractArgs handle positions safely', () => {
+  assert.equal(computeVideoCoverSeekSecs(undefined, 10), 0);
+  assert.equal(computeVideoCoverSeekSecs(0, 50), 0);
+  assert.equal(computeVideoCoverSeekSecs(100, 0), 0);
+  assert.equal(computeVideoCoverSeekSecs(100, 10), 10);
+  assert.equal(computeVideoCoverSeekSecs(60, 25), 15);
+  assert.equal(computeVideoCoverSeekSecs(1, 99), 0.9);
+  assert.equal(computeVideoCoverSeekSecs(10, 150), 9.9);
+
+  const extractAtStart = buildVideoFrameExtractArgs('clip.mkv', 'cover.jpg', 0);
+  assert.equal(extractAtStart.includes('-ss'), false);
+  assert.equal(extractAtStart.includes('0:V:0'), true);
+  assert.equal(extractAtStart.includes('mjpeg'), true);
+  assert.equal(extractAtStart[extractAtStart.length - 1], 'cover.jpg');
+
+  const extractAtSeek = buildVideoFrameExtractArgs('clip.mkv', 'cover.jpg', 12.5);
+  const ssIdx = extractAtSeek.indexOf('-ss');
+  const iIdx = extractAtSeek.indexOf('-i');
+  assert.ok(ssIdx >= 0 && ssIdx < iIdx);
+  assert.equal(extractAtSeek[ssIdx + 1], '12.50');
+
+  assert.equal(
+    sanitizeConversionOptions({ extractVideoFrameAsCover: true, videoCoverTimePercent: 180 })
+      .extractVideoFrameAsCover,
+    true,
+  );
+  assert.equal(sanitizeConversionOptions({ videoCoverTimePercent: 180 }).videoCoverTimePercent, 95);
+  assert.equal(sanitizeConversionOptions({ videoCoverTimePercent: -20 }).videoCoverTimePercent, 0);
+  assert.equal(sanitizeConversionOptions({}).extractVideoFrameAsCover, false);
+  assert.equal(sanitizeConversionOptions({}).videoCoverTimePercent, 10);
 });

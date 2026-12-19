@@ -1,11 +1,14 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import {
+  buildAudioImageInputArgs,
   buildCoverExtractArgs,
   buildCoverFilename,
   buildFfmpegArgs,
   buildFfmpegCodecArgs,
   buildOutputFilename,
+  buildVideoFrameExtractArgs,
+  computeVideoCoverSeekSecs,
   ConversionFormatId,
   ConversionOptions,
   DEFAULT_CONVERSION_OPTIONS,
@@ -16,6 +19,12 @@ import {
 import { __ } from './localization';
 import { resolveHistoryEntryPath } from './playerState';
 import { getExtension } from './playlist';
+
+export interface ConversionImageSource {
+  name: string;
+  path?: string;
+  file?: File;
+}
 
 export interface ConversionSourceItem {
   id: string;
@@ -79,6 +88,10 @@ interface NativeFfmpegJobRequest {
   coverOutputFilename: string | null;
   coverStreamIndex: number | null;
   coverCodec: string | null;
+  extraInputArgs?: string[];
+  extractVideoFrameSeekSecs?: number | null;
+  extractVideoFramePercent?: number | null;
+  fallbackCodecArgs?: string[] | null;
 }
 
 interface NativeFfmpegProgressPayload {
@@ -334,6 +347,7 @@ export function startConversionBatch(
   options: ConversionOptions = DEFAULT_CONVERSION_OPTIONS,
   onProgress: (state: ConversionProgressState) => void,
   ffmpegVariant?: FfmpegDownloadVariant,
+  videoCoverImage?: ConversionImageSource | null,
 ): ConversionController {
   let cancelled = false;
   let activeTauriMode = false;
@@ -504,12 +518,25 @@ export function startConversionBatch(
             if (!nativePath) continue;
 
             let probe = item.probe ?? null;
-            if (!probe) {
+            const probeIncomplete =
+              !probe ||
+              !probe.durationSecs ||
+              (!item.isAudio && !probe.hasVideo) ||
+              (!probe.hasVideo && !probe.hasAudio && !probe.hasCoverArt);
+            if (probeIncomplete) {
               try {
                 const stderr = await invoke<string>('ffmpeg_probe', { inputPath: nativePath });
-                probe = parseFfmpegProbeStderr(stderr);
+                const nativeProbe = parseFfmpegProbeStderr(stderr);
+                if (
+                  nativeProbe.hasVideo ||
+                  nativeProbe.hasAudio ||
+                  nativeProbe.hasCoverArt ||
+                  nativeProbe.durationSecs
+                ) {
+                  probe = nativeProbe;
+                }
               } catch {
-                probe = null;
+                // Keep previous probe (if any) when native probe fails
               }
             }
 
@@ -531,18 +558,55 @@ export function startConversionBatch(
               Boolean(probe?.hasCoverArt) &&
               probe?.coverArtStreamIndex !== undefined;
 
+            const effectiveAudioOnly = probe ? !probe.hasVideo : item.isAudio;
+            const useImageInput =
+              targetFormat === 'mp4' && effectiveAudioOnly && Boolean(videoCoverImage?.path);
+            const useVideoFrameCover =
+              targetFormat === 'mp3' &&
+              options.preserveMetadata &&
+              options.extractVideoFrameAsCover &&
+              !effectiveAudioOnly;
+
+            const extraInputArgs = useImageInput
+              ? buildAudioImageInputArgs(videoCoverImage!.path!, probe?.durationSecs)
+              : undefined;
+            const extractVideoFrameSeekSecs = useVideoFrameCover
+              ? computeVideoCoverSeekSecs(probe?.durationSecs, options.videoCoverTimePercent)
+              : null;
+
+            const codecArgs = buildFfmpegCodecArgs(
+              targetFormat,
+              item.isAudio,
+              true,
+              options,
+              probe,
+              {
+                hasImageInput: useImageInput,
+                hasExternalCoverInput: useVideoFrameCover,
+              },
+            );
+            const fallbackCodecArgs = useVideoFrameCover
+              ? buildFfmpegCodecArgs(targetFormat, item.isAudio, true, options, probe, {
+                  hasExternalCoverInput: false,
+                })
+              : null;
+
             nativeJobs.push({
               inputPath: nativePath,
               fileName: item.title,
               outputFilename: buildOutputFilename(item.title, targetFormat),
               targetFormat,
-              codecArgs: buildFfmpegCodecArgs(targetFormat, item.isAudio, true, options, probe),
+              codecArgs,
               durationSecs: probe?.durationSecs ?? null,
               coverOutputFilename: shouldExtractCover
                 ? buildCoverFilename(item.title, probe?.coverArtCodec)
                 : null,
               coverStreamIndex: shouldExtractCover ? probe!.coverArtStreamIndex! : null,
               coverCodec: shouldExtractCover ? (probe?.coverArtCodec ?? null) : null,
+              extraInputArgs,
+              extractVideoFrameSeekSecs,
+              extractVideoFramePercent: useVideoFrameCover ? options.videoCoverTimePercent : null,
+              fallbackCodecArgs,
             });
           }
 
@@ -816,7 +880,14 @@ export function startConversionBatch(
           await ffmpeg.writeFile(inMemName, data);
         }
 
-        const probe = (await probeWithWasm(ffmpeg, inMemName)) ?? item.probe ?? null;
+        const wasmProbe = await probeWithWasm(ffmpeg, inMemName);
+        const wasmProbeValid =
+          wasmProbe &&
+          (wasmProbe.hasVideo ||
+            wasmProbe.hasAudio ||
+            wasmProbe.hasCoverArt ||
+            Boolean(wasmProbe.durationSecs));
+        const probe = (wasmProbeValid ? wasmProbe : null) ?? item.probe ?? null;
 
         if (targetFormat === 'wav' && probe?.hasCoverArt) {
           warnings.push(
@@ -830,6 +901,62 @@ export function startConversionBatch(
           );
         }
 
+        const effectiveAudioOnly = probe ? !probe.hasVideo : item.isAudio;
+        let extraInputArgs: string[] | undefined;
+        let hasImageInput = false;
+        let hasExternalCoverInput = false;
+        const tempMemFiles: string[] = [];
+
+        if (targetFormat === 'mp4' && effectiveAudioOnly && videoCoverImage?.file) {
+          const { fetchFile } = await import('@ffmpeg/util');
+          const imgExt = getExtension(videoCoverImage.name) || 'jpg';
+          const imgMemName = `velox_img_${i}.${imgExt}`;
+          const imgData = await fetchFile(videoCoverImage.file);
+          if (cancelled) break;
+          await ffmpeg.writeFile(imgMemName, imgData);
+          tempMemFiles.push(imgMemName);
+          extraInputArgs = buildAudioImageInputArgs(imgMemName, probe?.durationSecs);
+          hasImageInput = true;
+        }
+
+        if (
+          targetFormat === 'mp3' &&
+          options.preserveMetadata &&
+          options.extractVideoFrameAsCover &&
+          !effectiveAudioOnly
+        ) {
+          const frameMemName = `velox_frame_cover_${i}.jpg`;
+          const seekSecs = computeVideoCoverSeekSecs(
+            probe?.durationSecs,
+            options.videoCoverTimePercent,
+          );
+          const toWasmExtractArgs = (seek: number) => {
+            const raw = buildVideoFrameExtractArgs(inMemName, frameMemName, seek);
+            const filtered: string[] = [];
+            for (let k = 0; k < raw.length; k++) {
+              if (raw[k] === '-q:v') {
+                k += 1;
+                continue;
+              }
+              filtered.push(raw[k]);
+            }
+            return filtered;
+          };
+          let frameCode = await ffmpeg.exec(toWasmExtractArgs(seekSecs));
+          if (frameCode !== 0 && seekSecs > 0) {
+            frameCode = await ffmpeg.exec(toWasmExtractArgs(0));
+          }
+          if (frameCode === 0) {
+            tempMemFiles.push(frameMemName);
+            extraInputArgs = ['-i', frameMemName];
+            hasExternalCoverInput = true;
+          } else {
+            warnings.push(
+              __(':title: could not extract a video frame as cover art.', { title: item.title }),
+            );
+          }
+        }
+
         const args = buildFfmpegArgs(
           inMemName,
           outMemName,
@@ -838,8 +965,19 @@ export function startConversionBatch(
           false,
           options,
           probe,
+          extraInputArgs,
+          { hasImageInput, hasExternalCoverInput },
         );
-        const exitCode = await ffmpeg.exec(args);
+        let exitCode: number;
+        try {
+          exitCode = await ffmpeg.exec(args);
+        } finally {
+          if (ffmpeg.loaded) {
+            for (const tmpName of tempMemFiles) {
+              await ffmpeg.deleteFile(tmpName).catch(() => {});
+            }
+          }
+        }
         if (cancelled) break;
         if (exitCode !== 0) {
           throw new Error(__('FFmpeg exited with code :code', { code: exitCode }));

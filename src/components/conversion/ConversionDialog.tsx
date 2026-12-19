@@ -1,4 +1,5 @@
-import type { TargetedDragEvent } from 'preact';
+import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
+import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   AAC_BITRATE_PRESETS,
@@ -17,9 +18,11 @@ import {
   SampleRateOption,
   saveConversionOptions,
   validateConversionOptions,
+  VIDEO_COVER_POSITION_PRESETS,
   WavCodecOption,
 } from '../../converter';
 import {
+  type ConversionImageSource,
   type ConversionSourceItem,
   type FfmpegDownloadVariant,
   type FfmpegSourceStatus,
@@ -27,8 +30,17 @@ import {
   probeConversionSource,
 } from '../../ffmpegRunner';
 import { __ } from '../../localization';
+import { openNativeImageDialog } from '../../mediaEngine';
 import { useLocale } from '../../modules/useLocale';
-import { CloseIcon, ConvertIcon, FilmIcon, FolderOpenIcon, MusicNoteIcon, TrashIcon } from '../Icons';
+import {
+  CloseIcon,
+  ConvertIcon,
+  FilmIcon,
+  FolderOpenIcon,
+  ImageIcon,
+  MusicNoteIcon,
+  TrashIcon,
+} from '../Icons';
 import { pure } from '../pure';
 
 interface ConversionDialogProps {
@@ -43,6 +55,7 @@ interface ConversionDialogProps {
     format: ConversionFormatId,
     options: ConversionOptions,
     ffmpegVariant?: FfmpegDownloadVariant,
+    videoCoverImage?: ConversionImageSource | null,
   ) => void;
   onClose: () => void;
 }
@@ -73,7 +86,10 @@ function ConversionDialogInner({
   const [ffmpegStatus, setFfmpegStatus] = useState<FfmpegSourceStatus | null>(null);
   const [downloadVariant, setDownloadVariant] = useState<FfmpegDownloadVariant>('minimal');
   const [isDragOver, setIsDragOver] = useState(false);
+  const [videoCoverImage, setVideoCoverImage] = useState<ConversionImageSource | null>(null);
+  const [videoCoverPreviewUrl, setVideoCoverPreviewUrl] = useState<string | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const probedIdsRef = useRef<Set<string>>(new Set());
   const optionsPersistTimerRef = useRef<number | null>(null);
   const latestOptionsRef = useRef<ConversionOptions>(options);
@@ -81,7 +97,29 @@ function ConversionDialogInner({
 
   useEffect(() => {
     setFormat(initialFormat);
+    if (!open) {
+      setVideoCoverImage(null);
+    }
   }, [initialFormat, open]);
+
+  useEffect(() => {
+    if (!videoCoverImage) {
+      setVideoCoverPreviewUrl(null);
+      return;
+    }
+    if (videoCoverImage.file) {
+      const objectUrl = URL.createObjectURL(videoCoverImage.file);
+      setVideoCoverPreviewUrl(objectUrl);
+      return () => {
+        URL.revokeObjectURL(objectUrl);
+      };
+    }
+    if (videoCoverImage.path && isTauri()) {
+      setVideoCoverPreviewUrl(convertFileSrc(videoCoverImage.path));
+      return;
+    }
+    setVideoCoverPreviewUrl(null);
+  }, [videoCoverImage]);
 
   useEffect(() => {
     if (!open) return;
@@ -158,6 +196,14 @@ function ConversionDialogInner({
     [enrichedSources],
   );
 
+  const hasAnyAudio = useMemo(
+    () =>
+      enrichedSources.some((src) =>
+        src.probe ? !src.probe.hasVideo : src.isAudio,
+      ),
+    [enrichedSources],
+  );
+
   const hasAnyCoverArt = useMemo(
     () => enrichedSources.some((src) => Boolean(src.probe?.hasCoverArt)),
     [enrichedSources],
@@ -223,6 +269,29 @@ function ConversionDialogInner({
     }
   };
 
+  const handlePickImage = useCallback(async () => {
+    if (isTauri()) {
+      try {
+        const pickedPath = await openNativeImageDialog();
+        if (!pickedPath) return;
+        const slashIdx = Math.max(pickedPath.lastIndexOf('/'), pickedPath.lastIndexOf('\\'));
+        const name = slashIdx >= 0 ? pickedPath.slice(slashIdx + 1) : pickedPath;
+        setVideoCoverImage({ name, path: pickedPath });
+      } catch {
+        // Ignore picker errors or cancellations
+      }
+      return;
+    }
+    imageInputRef.current?.click();
+  }, []);
+
+  const handleImageFileChange = useCallback((e: TargetedEvent<HTMLInputElement>) => {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    setVideoCoverImage({ name: file.name, file });
+  }, []);
+
   const handleSubmit = () => {
     if (!canSubmit) return;
     if (optionsPersistTimerRef.current !== null) {
@@ -230,7 +299,14 @@ function ConversionDialogInner({
       optionsPersistTimerRef.current = null;
     }
     saveConversionOptions(options);
-    onStart(enrichedSources, format, options, needsFfmpegChoice ? downloadVariant : undefined);
+    const activeCoverImage = format === 'mp4' && hasAnyAudio ? videoCoverImage : null;
+    onStart(
+      enrichedSources,
+      format,
+      options,
+      needsFfmpegChoice ? downloadVariant : undefined,
+      activeCoverImage,
+    );
     onClose();
   };
 
@@ -516,6 +592,61 @@ function ConversionDialogInner({
                     </span>
                   </span>
                 </label>
+
+                {hasAnyVideo && (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 space-y-2 transition-opacity ${
+                      options.preserveMetadata
+                        ? 'border-border-subtle bg-canvas/50'
+                        : 'border-border-subtle/60 bg-canvas/25 opacity-55'
+                    }`}
+                  >
+                    <label
+                      className={`flex items-start gap-2.5 ${
+                        options.preserveMetadata ? 'cursor-pointer' : 'cursor-not-allowed'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={!options.preserveMetadata}
+                        checked={options.preserveMetadata && options.extractVideoFrameAsCover}
+                        onChange={(e) =>
+                          updateOption('extractVideoFrameAsCover', e.currentTarget.checked)
+                        }
+                        className="mt-0.5 size-4 rounded accent-sky-400 disabled:cursor-not-allowed"
+                      />
+                      <span className="text-caption text-ink-primary leading-snug">
+                        {__('Use a frame from the video as cover art')}
+                        <span className="block text-tiny text-ink-subtle">
+                          {__('Extracts a frame and embeds it as ID3v2.3 album art (requires copying metadata).')}
+                        </span>
+                      </span>
+                    </label>
+
+                    {options.preserveMetadata && options.extractVideoFrameAsCover && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pl-6 pt-0.5">
+                        <span className="text-micro text-ink-soft">{__('Frame position')}</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {VIDEO_COVER_POSITION_PRESETS.map((preset) => (
+                            <button
+                              key={preset.value}
+                              type="button"
+                              aria-pressed={options.videoCoverTimePercent === preset.value}
+                              onClick={() => updateOption('videoCoverTimePercent', preset.value)}
+                              className={`px-2.5 py-1 rounded-md font-mono text-micro tabular-nums transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                                options.videoCoverTimePercent === preset.value
+                                  ? 'bg-sky-400/20 text-sky-300 border border-sky-400/45'
+                                  : 'bg-white/[0.06] text-ink-soft hover:text-white border border-transparent'
+                              }`}
+                            >
+                              {preset.value === 0 ? __('Start (0%)') : preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -584,30 +715,121 @@ function ConversionDialogInner({
 
             {format === 'mp4' && (
               <div className="space-y-3">
-                {hasAnyVideo ? (
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/bmp"
+                  onChange={handleImageFileChange}
+                  className="hidden"
+                />
+
+                {hasAnyAudio && (
+                  <div className="rounded-xl border border-border-subtle bg-canvas/55 px-3.5 py-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-caption font-medium text-ink-primary flex items-center gap-2">
+                        <ImageIcon className="size-4 text-sky-400 shrink-0" />
+                        <span>{__('Image for video (optional)')}</span>
+                      </span>
+                      {videoCoverImage && (
+                        <span className="font-mono text-tiny text-sky-300 tabular-nums shrink-0">
+                          {__('1 fps · exact audio duration')}
+                        </span>
+                      )}
+                    </div>
+
+                    {videoCoverImage ? (
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {videoCoverPreviewUrl ? (
+                            <img
+                              src={videoCoverPreviewUrl}
+                              alt={videoCoverImage.name}
+                              className="size-11 rounded-lg object-cover border border-border-strong shrink-0 bg-black"
+                            />
+                          ) : (
+                            <span className="size-11 rounded-lg bg-white/[0.06] text-ink-soft flex items-center justify-center shrink-0">
+                              <ImageIcon className="size-5" />
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-label font-medium text-ink-primary truncate">
+                              {videoCoverImage.name}
+                            </p>
+                            <p className="text-tiny text-ink-subtle leading-snug">
+                              {__('Frame rate is locked to 1 fps for static-image videos.')}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handlePickImage()}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-micro font-medium text-ink-primary hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                          >
+                            {__('Change')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVideoCoverImage(null)}
+                            aria-label={__('Remove :title', { title: videoCoverImage.name })}
+                            className="size-8 rounded-lg flex items-center justify-center text-ink-subtle hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                          >
+                            <TrashIcon className="size-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-micro text-ink-soft leading-relaxed flex-1 min-w-[12rem]">
+                          {__('Combines the audio with an image at 1 fps and the exact duration of the audio.')}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handlePickImage()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-micro font-medium text-ink-primary hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                        >
+                          <ImageIcon className="size-3.5" />
+                          <span>{__('Choose image…')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {hasAnyVideo || videoCoverImage ? (
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-caption text-ink-soft">{__('Video mode')}</label>
                       <div className="inline-flex p-1 rounded-lg bg-canvas/70 border border-border-subtle gap-1">
-                        {MP4_VIDEO_MODE_OPTIONS.map((mode) => (
-                          <button
-                            key={mode.id}
-                            type="button"
-                            aria-pressed={options.mp4VideoMode === mode.id}
-                            onClick={() => updateOption('mp4VideoMode', mode.id)}
-                            className={`px-2.5 py-1 rounded-md text-micro font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                              options.mp4VideoMode === mode.id
-                                ? 'bg-white/14 text-white'
-                                : 'text-ink-soft hover:text-white'
-                            }`}
-                          >
-                            {__(mode.label)}
-                          </button>
-                        ))}
+                        {(hasAnyVideo
+                          ? MP4_VIDEO_MODE_OPTIONS
+                          : MP4_VIDEO_MODE_OPTIONS.filter((mode) => mode.id !== 'copy')
+                        ).map((mode) => {
+                          const effectiveMode =
+                            !hasAnyVideo && options.mp4VideoMode === 'copy'
+                              ? 'crf'
+                              : options.mp4VideoMode;
+                          return (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              aria-pressed={effectiveMode === mode.id}
+                              onClick={() => updateOption('mp4VideoMode', mode.id)}
+                              className={`px-2.5 py-1 rounded-md text-micro font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                                effectiveMode === mode.id
+                                  ? 'bg-white/14 text-white'
+                                  : 'text-ink-soft hover:text-white'
+                              }`}
+                            >
+                              {__(mode.label)}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
-                    {options.mp4VideoMode === 'crf' && (
+                    {(options.mp4VideoMode === 'crf' ||
+                      (!hasAnyVideo && options.mp4VideoMode === 'copy')) && (
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-caption">
                           <label htmlFor="mp4-crf" className="text-ink-soft">
@@ -673,9 +895,9 @@ function ConversionDialogInner({
                       </div>
                     )}
 
-                    {options.mp4VideoMode !== 'copy' && (
+                    {(!hasAnyVideo || options.mp4VideoMode !== 'copy') && (
                       <>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className={`grid grid-cols-1 gap-3 ${hasAnyVideo ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
                           <div className="space-y-1">
                             <label htmlFor="mp4-res" className="block text-micro text-ink-soft">
                               {__('Resolution')}
@@ -699,28 +921,30 @@ function ConversionDialogInner({
                             </select>
                           </div>
 
-                          <div className="space-y-1">
-                            <label htmlFor="mp4-fps" className="block text-micro text-ink-soft">
-                              {__('Frame rate (FPS)')}
-                            </label>
-                            <select
-                              id="mp4-fps"
-                              value={options.mp4Fps}
-                              onChange={(e) => {
-                                const val = e.currentTarget.value;
-                                updateOption(
-                                  'mp4Fps',
-                                  val === 'original' ? 'original' : (Number(val) as Mp4FpsOption),
-                                );
-                              }}
-                              className="w-full rounded-lg bg-canvas border border-border-strong px-2.5 py-1.5 text-caption text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                            >
-                              <option value="original">{__('Original')}</option>
-                              <option value="24">24 fps</option>
-                              <option value="30">30 fps</option>
-                              <option value="60">60 fps</option>
-                            </select>
-                          </div>
+                          {hasAnyVideo && (
+                            <div className="space-y-1">
+                              <label htmlFor="mp4-fps" className="block text-micro text-ink-soft">
+                                {__('Frame rate (FPS)')}
+                              </label>
+                              <select
+                                id="mp4-fps"
+                                value={options.mp4Fps}
+                                onChange={(e) => {
+                                  const val = e.currentTarget.value;
+                                  updateOption(
+                                    'mp4Fps',
+                                    val === 'original' ? 'original' : (Number(val) as Mp4FpsOption),
+                                  );
+                                }}
+                                className="w-full rounded-lg bg-canvas border border-border-strong px-2.5 py-1.5 text-caption text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                              >
+                                <option value="original">{__('Original')}</option>
+                                <option value="24">24 fps</option>
+                                <option value="30">30 fps</option>
+                                <option value="60">60 fps</option>
+                              </select>
+                            </div>
+                          )}
 
                           <div className="space-y-1">
                             <label htmlFor="mp4-preset" className="block text-micro text-ink-soft">

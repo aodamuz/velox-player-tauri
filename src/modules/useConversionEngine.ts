@@ -8,6 +8,7 @@ import type {
 } from '../converter';
 import type {
   ConversionController,
+  ConversionImageSource,
   ConversionProgressState,
   ConversionSourceItem,
   FfmpegDownloadVariant,
@@ -212,6 +213,7 @@ export function useConversionEngine({
       format: ConversionFormatId,
       options: ConversionOptions,
       ffmpegVariant?: FfmpegDownloadVariant,
+      videoCoverImage?: ConversionImageSource | null,
     ) => {
       const activeState = conversionState.peek();
       if (
@@ -240,6 +242,7 @@ export function useConversionEngine({
               }
             },
             ffmpegVariant,
+            videoCoverImage,
           );
         })
         .catch((err) => {

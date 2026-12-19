@@ -177,6 +177,14 @@ export const FilmIcon: FunctionComponent<IconProps> = ({ className = 'size-4' })
   </svg>
 );
 
+export const ImageIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2" />
+    <circle cx="8.5" cy="9.5" r="1.5" />
+    <polyline points="21,15.5 16,10.5 6,19.5" />
+  </svg>
+);
+
 export const RefreshIcon: FunctionComponent<IconProps> = ({ className = 'size-4' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
     <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" />

@@ -400,5 +400,18 @@
   "Fullscreen": "Pantalla completa",
   "Open file": "Abrir archivo",
   "On": "Activado",
-  "Off": "Desactivado"
+  "Off": "Desactivado",
+  "Use a frame from the video as cover art": "Usar un fotograma del video como portada",
+  "Extracts a frame and embeds it as ID3v2.3 album art (requires copying metadata).": "Extrae un fotograma y lo incrusta como portada ID3v2.3 (requiere copiar metadatos).",
+  "Frame position": "Posición del fotograma",
+  "Start (0%)": "Inicio (0%)",
+  "Image for video (optional)": "Imagen para el video (opcional)",
+  "Choose image…": "Elegir imagen…",
+  "Change": "Cambiar",
+  "1 fps · exact audio duration": "1 fps · duración exacta del audio",
+  "Combines the audio with an image at 1 fps and the exact duration of the audio.": "Combina el audio con una imagen a 1 fps y con la duración exacta del audio.",
+  "Source is audio-only: it will be muxed into MP4 with an AAC track and your chosen image at 1 fps.": "El archivo de origen es solo audio: se creará un video MP4 con tu imagen elegida a 1 fps y la duración exacta del audio.",
+  "Frame rate is locked to 1 fps for static-image videos.": "La frecuencia de fotogramas se mantiene en 1 fps para videos con imagen fija.",
+  ":title: could not extract a video frame as cover art.": ":title: no se pudo extraer un fotograma del video como portada.",
+  "Could not pick image": "No se pudo seleccionar la imagen"
 }

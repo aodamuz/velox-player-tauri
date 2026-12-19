@@ -24,6 +24,7 @@ import {
   OsdPill,
   SettingsDialogSlot,
   UpdatePanelSlot,
+  WheelVolumeHudSlot,
 } from './components/player/ReactiveSlots';
 import {
   LazyVideoEnginePrompt,
@@ -93,6 +94,7 @@ import {
   savePersistedState,
 } from './storage';
 import {
+  anyOverlayOpenSignal,
   bumpControlsActivity,
   cancelAllUiTimers,
   clearDrawerLeaveTimer,
@@ -130,6 +132,7 @@ import {
   settingsOpenSignal,
   showOsd,
   showVideoPromptSignal,
+  showWheelVolumeHud,
   shuffleEnabledSignal,
   speedSignal,
   usingMouseSignal,
@@ -146,6 +149,17 @@ const PERSIST_DEBOUNCE_MS = 250;
 
 const setIsPlaying = (playing: boolean) => {
   isPlayingSignal.value = playing;
+};
+
+const applyVolumeDelta = (delta: number): number => {
+  const next = Math.min(1, Math.max(0, volumeSignal.peek() + delta));
+  batch(() => {
+    volumeSignal.value = next;
+    if (mutedSignal.peek() && next > 0) {
+      mutedSignal.value = false;
+    }
+  });
+  return next;
 };
 
 const closeDrawer = () => {
@@ -1256,13 +1270,7 @@ export function App() {
           break;
         }
         case 'AdjustVolume': {
-          const next = Math.min(1, Math.max(0, volumeSignal.peek() + action.delta));
-          batch(() => {
-            volumeSignal.value = next;
-            if (mutedSignal.peek() && next > 0) {
-              mutedSignal.value = false;
-            }
-          });
+          const next = applyVolumeDelta(action.delta);
           showOsd(__('Volume :pct%', { pct: Math.round(next * 100) }));
           break;
         }
@@ -1508,17 +1516,23 @@ export function App() {
     handleAction({ type: 'ToggleCompressor' });
   }, [handleAction]);
 
-  const handleStageWheel = useCallback(
-    (e: TargetedWheelEvent<HTMLDivElement>) => {
-      const target = e.target as HTMLElement;
-      if (target.closest('[data-velox-drawer="true"]')) {
-        return;
-      }
-      const delta = e.deltaY < 0 ? 0.05 : -0.05;
-      handleAction({ type: 'AdjustVolume', delta });
-    },
-    [handleAction],
-  );
+  const handleStageWheel = useCallback((e: TargetedWheelEvent<HTMLDivElement>) => {
+    if (anyOverlayOpenSignal.peek() || e.deltaY === 0) {
+      return;
+    }
+    const target = e.target;
+    if (
+      target instanceof Element &&
+      target.closest(
+        '[data-velox-drawer="true"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="alert"], [role="status"]',
+      )
+    ) {
+      return;
+    }
+    const delta = e.deltaY < 0 ? 0.05 : -0.05;
+    applyVolumeDelta(delta);
+    showWheelVolumeHud();
+  }, []);
 
   const handleDrop = useCallback(
     (e: TargetedDragEvent<HTMLDivElement>) => {
@@ -1768,6 +1782,8 @@ export function App() {
       />
 
       <OsdPill />
+
+      <WheelVolumeHudSlot />
 
       <ControlBarSlot
         playbackClock={playbackClockRef.current!}

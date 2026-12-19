@@ -41,6 +41,8 @@ export type Mp4PresetOption = 'ultrafast' | 'veryfast' | 'fast' | 'medium' | 'sl
 export interface ConversionOptions {
   preserveMetadata: boolean;
   extractCoverOnWav: boolean;
+  extractVideoFrameAsCover: boolean;
+  videoCoverTimePercent: number;
   sampleRate: SampleRateOption;
   channels: ChannelsOption;
   mp3Mode: Mp3BitrateMode;
@@ -57,6 +59,16 @@ export interface ConversionOptions {
   mp4Preset: Mp4PresetOption;
   mp4AudioBitrateKbps: number;
 }
+
+/** Lowest widely-compatible frame rate for static-image MP4 video streams. */
+export const STILL_IMAGE_FPS = 1;
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'bmp'] as const;
+export const VIDEO_COVER_POSITION_PRESETS = [
+  { value: 0, label: '0%' },
+  { value: 10, label: '10%' },
+  { value: 25, label: '25%' },
+  { value: 50, label: '50%' },
+] as const;
 
 export const MP3_BITRATE_PRESETS = [128, 192, 256, 320] as const;
 export const MP3_VBR_PRESETS = [
@@ -85,6 +97,8 @@ export const MP4_RESOLUTION_PRESETS: readonly {
 export const DEFAULT_CONVERSION_OPTIONS: ConversionOptions = {
   preserveMetadata: true,
   extractCoverOnWav: false,
+  extractVideoFrameAsCover: false,
+  videoCoverTimePercent: 10,
   sampleRate: 'original',
   channels: 'original',
   mp3Mode: 'cbr',
@@ -363,11 +377,21 @@ export function sanitizeConversionOptions(raw: unknown): ConversionOptions {
       ? Math.min(512, Math.max(64, Math.round(obj.mp4AudioBitrateKbps)))
       : def.mp4AudioBitrateKbps;
 
+  const videoCoverTimePercent =
+    typeof obj.videoCoverTimePercent === 'number' && Number.isFinite(obj.videoCoverTimePercent)
+      ? Math.min(95, Math.max(0, Math.round(obj.videoCoverTimePercent)))
+      : def.videoCoverTimePercent;
+
   return {
     preserveMetadata:
       typeof obj.preserveMetadata === 'boolean' ? obj.preserveMetadata : def.preserveMetadata,
     extractCoverOnWav:
       typeof obj.extractCoverOnWav === 'boolean' ? obj.extractCoverOnWav : def.extractCoverOnWav,
+    extractVideoFrameAsCover:
+      typeof obj.extractVideoFrameAsCover === 'boolean'
+        ? obj.extractVideoFrameAsCover
+        : def.extractVideoFrameAsCover,
+    videoCoverTimePercent,
     sampleRate,
     channels,
     mp3Mode,
@@ -491,12 +515,74 @@ function pushCommonAudioArgs(args: string[], options: ConversionOptions): void {
   }
 }
 
+export interface BuildFfmpegExtraOptions {
+  /** Input 1 is a static image to encode into an MP4 video matching the audio duration at STILL_IMAGE_FPS. */
+  hasImageInput?: boolean;
+  /** Input 1 is an extracted JPEG video frame to embed as ID3v2.3 album cover on MP3 output. */
+  hasExternalCoverInput?: boolean;
+}
+
+/**
+ * Builds FFmpeg input flags for looping a static image as input 1 at 1 fps.
+ * Caps the image loop to floor(audioDuration) seconds so the container duration
+ * matches the audio exactly without overshooting or truncating VBR audio.
+ */
+export function buildAudioImageInputArgs(
+  imagePath: string,
+  durationSecs?: number | null,
+): string[] {
+  if (durationSecs !== undefined && durationSecs !== null && Number.isFinite(durationSecs) && durationSecs > 0) {
+    if (durationSecs < 1) {
+      // Omit -loop 1 for sub-second clips to avoid hanging FFmpeg; output -t trims container duration.
+      return ['-framerate', String(STILL_IMAGE_FPS), '-i', imagePath];
+    }
+    return [
+      '-loop',
+      '1',
+      '-framerate',
+      String(STILL_IMAGE_FPS),
+      '-t',
+      String(Math.floor(durationSecs)),
+      '-i',
+      imagePath,
+    ];
+  }
+  return ['-loop', '1', '-framerate', String(STILL_IMAGE_FPS), '-i', imagePath];
+}
+
+export function computeVideoCoverSeekSecs(
+  durationSecs: number | undefined | null,
+  percent: number,
+): number {
+  if (!durationSecs || !Number.isFinite(durationSecs) || durationSecs <= 0) {
+    return 0;
+  }
+  const clampedPercent = Number.isFinite(percent) ? Math.min(99, Math.max(0, percent)) : 0;
+  const raw = (durationSecs * clampedPercent) / 100;
+  const clamped = Math.max(0, Math.min(raw, Math.max(0, durationSecs - 0.1)));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function buildVideoFrameExtractArgs(
+  inputPath: string,
+  outputCoverPath: string,
+  seekSecs: number,
+): string[] {
+  const args = ['-y', '-nostdin', '-loglevel', 'error'];
+  if (Number.isFinite(seekSecs) && seekSecs > 0) {
+    args.push('-ss', seekSecs.toFixed(2));
+  }
+  args.push('-i', inputPath, '-map', '0:V:0', '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '2', outputCoverPath);
+  return args;
+}
+
 export function buildFfmpegCodecArgs(
   targetFormat: ConversionFormatId,
   inputIsAudioOnly: boolean,
   native = false,
   customOptions?: Partial<ConversionOptions>,
   probe?: MediaProbeInfo | null,
+  extra?: BuildFfmpegExtraOptions,
 ): string[] {
   const merged: ConversionOptions = sanitizeConversionOptions({
     ...DEFAULT_CONVERSION_OPTIONS,
@@ -522,7 +608,22 @@ export function buildFfmpegCodecArgs(
       args.push('-map_metadata', '-1');
     }
 
-    if (merged.preserveMetadata && hasCover && coverIdx !== undefined) {
+    if (merged.preserveMetadata && extra?.hasExternalCoverInput) {
+      args.push(
+        '-map',
+        '0:a:0',
+        '-map',
+        '1:v:0',
+        '-c:v',
+        'copy',
+        '-disposition:v:0',
+        'attached_pic',
+        '-metadata:s:v',
+        'title=Album cover',
+        '-metadata:s:v',
+        'comment=Cover (Front)',
+      );
+    } else if (merged.preserveMetadata && hasCover && coverIdx !== undefined) {
       args.push('-map', '0:a:0', '-map', `0:${coverIdx}`);
       if (isCompatibleCoverCodec(coverCodec)) {
         args.push('-c:v', 'copy');
@@ -574,6 +675,28 @@ export function buildFfmpegCodecArgs(
     args.push('-map_metadata', '0');
   } else {
     args.push('-map_metadata', '-1');
+  }
+
+  if (effectiveAudioOnly && extra?.hasImageInput) {
+    args.push('-map', '1:v:0', '-map', '0:a:0');
+    args.push('-vf', buildMp4ScaleFilter(merged));
+    args.push('-c:v', 'libx264', '-tune', 'stillimage', '-preset', x264Preset);
+    if (merged.mp4VideoMode === 'bitrate') {
+      args.push('-b:v', `${merged.mp4VideoBitrateKbps}k`);
+    } else {
+      args.push('-crf', String(merged.mp4Crf));
+    }
+    args.push('-pix_fmt', 'yuv420p', '-r', String(STILL_IMAGE_FPS));
+    args.push('-c:a', 'aac', '-b:a', `${merged.mp4AudioBitrateKbps}k`);
+    pushCommonAudioArgs(args, merged);
+    const dur = probe?.durationSecs;
+    if (dur !== undefined && Number.isFinite(dur) && dur > 0 && dur < 1) {
+      args.push('-t', dur.toFixed(3));
+    } else if (!dur || !Number.isFinite(dur) || dur <= 0) {
+      args.push('-shortest');
+    }
+    args.push('-movflags', '+faststart');
+    return args;
   }
 
   if (effectiveAudioOnly) {
@@ -628,11 +751,14 @@ export function buildFfmpegArgs(
   native = false,
   customOptions?: Partial<ConversionOptions>,
   probe?: MediaProbeInfo | null,
+  extraInputArgs?: readonly string[],
+  extra?: BuildFfmpegExtraOptions,
 ): string[] {
   return [
     '-i',
     inputPath,
-    ...buildFfmpegCodecArgs(targetFormat, inputIsAudioOnly, native, customOptions, probe),
+    ...(extraInputArgs ?? []),
+    ...buildFfmpegCodecArgs(targetFormat, inputIsAudioOnly, native, customOptions, probe, extra),
     outputPath,
   ];
 }
@@ -688,7 +814,9 @@ export function parseFfmpegProbeStderr(stderr: string): MediaProbeInfo {
 
   const lines = stderr.split(/\r?\n/);
   for (const line of lines) {
-    const streamMatch = line.match(/^\s*Stream\s+#\d+:(\d+)(?:\([^)]*\))?:\s*(Video|Audio):\s*(.+)$/i);
+    const streamMatch = line.match(
+      /^\s*Stream\s+#\d+:(\d+)(?:\[[^\]]*\]|\([^)]*\))*:\s*(Video|Audio):\s*(.+)$/i,
+    );
     if (!streamMatch) continue;
 
     const streamIndex = Number(streamMatch[1]);

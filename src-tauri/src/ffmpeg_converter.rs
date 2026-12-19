@@ -73,6 +73,18 @@ pub struct FfmpegJobRequest {
     pub cover_output_filename: Option<String>,
     pub cover_stream_index: Option<u32>,
     pub cover_codec: Option<String>,
+    /// Optional additional input args inserted immediately after `-i <input_path>`.
+    #[serde(default)]
+    pub extra_input_args: Vec<String>,
+    /// When set, extract a video frame at this seek offset (seconds) to a temp JPEG and attach as input 1.
+    #[serde(default)]
+    pub extract_video_frame_seek_secs: Option<f64>,
+    /// Optional frame position percent (0..=99) used to recompute seek offset if duration was resolved natively.
+    #[serde(default)]
+    pub extract_video_frame_percent: Option<f64>,
+    /// Fallback codec args used if video frame extraction fails so audio conversion still succeeds.
+    #[serde(default)]
+    pub fallback_codec_args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -700,6 +712,78 @@ fn extract_cover_to_sidecar(
     Ok(())
 }
 
+fn extract_video_frame_to_jpeg(
+    ffmpeg_bin: &Path,
+    input_path: &str,
+    output_path: &Path,
+    seek_secs: f64,
+) -> Result<(), String> {
+    let run_extract = |seek: f64| -> Result<(), String> {
+        let mut cmd = Command::new(ffmpeg_bin);
+        configure_cmd(&mut cmd);
+        cmd.args(["-y", "-nostdin", "-loglevel", "error"]);
+        if seek.is_finite() && seek > 0.0 {
+            cmd.args(["-ss", &format!("{seek:.2}")]);
+        }
+        cmd.args([
+            "-i",
+            input_path,
+            "-map",
+            "0:V:0",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "2",
+        ]);
+        cmd.arg(output_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("No se pudo extraer el fotograma de portada: {e}"))?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                "No se pudo extraer el fotograma de portada.".to_string()
+            } else {
+                err
+            });
+        }
+        let non_empty = std::fs::metadata(output_path)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false);
+        if !non_empty {
+            return Err("El fotograma extraído está vacío.".to_string());
+        }
+        Ok(())
+    };
+
+    match run_extract(seek_secs) {
+        Ok(()) => Ok(()),
+        Err(_) if seek_secs > 0.0 => run_extract(0.0),
+        Err(e) => Err(e),
+    }
+}
+
+fn compute_cover_seek_secs(duration_secs: Option<f64>, percent: f64) -> f64 {
+    let Some(dur) = duration_secs.filter(|d| d.is_finite() && *d > 0.0) else {
+        return 0.0;
+    };
+    let clamped_percent = if percent.is_finite() {
+        percent.clamp(0.0, 99.0)
+    } else {
+        0.0
+    };
+    let raw = dur * clamped_percent / 100.0;
+    let max_seek = (dur - 0.1).max(0.0);
+    let clamped = raw.clamp(0.0, max_seek);
+    (clamped * 100.0).round() / 100.0
+}
+
 #[tauri::command]
 pub async fn ffmpeg_convert_batch(
     app: AppHandle,
@@ -778,6 +862,44 @@ pub async fn ffmpeg_convert_batch(
                         .and_then(|text| parse_duration_from_stderr(&text))
                 });
 
+            let mut temp_frame_cover: Option<PathBuf> = None;
+            let mut active_extra_inputs = job.extra_input_args.clone();
+            let mut active_codec_args = job.codec_args.clone();
+
+            if let Some(raw_seek_secs) = job.extract_video_frame_seek_secs {
+                let seek_secs = if raw_seek_secs > 0.0 {
+                    raw_seek_secs
+                } else if let Some(percent) = job.extract_video_frame_percent {
+                    compute_cover_seek_secs(duration_secs, percent)
+                } else {
+                    raw_seek_secs
+                };
+                let unique_id = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let tmp_path = std::env::temp_dir()
+                    .join(format!("velox_frame_cover_{job_index}_{unique_id}.jpg"));
+                match extract_video_frame_to_jpeg(&ffmpeg_bin, &job.input_path, &tmp_path, seek_secs) {
+                    Ok(()) => {
+                        active_extra_inputs.push("-i".to_string());
+                        active_extra_inputs.push(tmp_path.to_string_lossy().to_string());
+                        temp_frame_cover = Some(tmp_path);
+                    }
+                    Err(err) => {
+                        let _ = std::fs::remove_file(&tmp_path);
+                        let w = format!(
+                            "{}: no se pudo extraer el fotograma como portada ({err})",
+                            job.file_name
+                        );
+                        warnings.push(w);
+                        if let Some(fallback) = job.fallback_codec_args.clone() {
+                            active_codec_args = fallback;
+                        }
+                    }
+                }
+            }
+
             let mut cmd = Command::new(&ffmpeg_bin);
             configure_cmd(&mut cmd);
             cmd.args([
@@ -790,7 +912,8 @@ pub async fn ffmpeg_convert_batch(
                 "-i",
                 &job.input_path,
             ]);
-            cmd.args(&job.codec_args);
+            cmd.args(&active_extra_inputs);
+            cmd.args(&active_codec_args);
             cmd.arg(&output_path_str);
             cmd.stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -888,6 +1011,10 @@ pub async fn ffmpeg_convert_batch(
                 .unwrap_or_default()
                 .trim()
                 .to_string();
+
+            if let Some(ref tmp) = temp_frame_cover {
+                let _ = std::fs::remove_file(tmp);
+            }
 
             if was_cancelled {
                 let _ = std::fs::remove_file(&output_path);

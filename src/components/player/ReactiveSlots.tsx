@@ -7,6 +7,7 @@ import type {
   ConvertSourceRef,
 } from '../../converter';
 import type {
+  ConversionImageSource,
   ConversionProgressState,
   ConversionSourceItem,
   FfmpegDownloadVariant,
@@ -50,6 +51,7 @@ import {
   showControlBarSignal,
   showControlsSignal,
   showVideoPromptSignal,
+  showWheelVolumeHudSignal,
   shuffleEnabledSignal,
   speedSignal,
   type DrawerTab,
@@ -65,7 +67,7 @@ import type {
   VisualizerMode,
 } from '../visualizer/visualizerOptions';
 import { ErrorBanner } from '../feedback/ErrorBanner';
-import { HistoryIcon } from '../Icons';
+import { HistoryIcon, SpeakerIcon } from '../Icons';
 import {
   LazyConfirmDialog,
   LazyContextMenu,
@@ -99,6 +101,41 @@ export const OsdPill = pure(function OsdPill() {
       }`}
     >
       <span className="truncate">{text}</span>
+    </div>
+  );
+});
+
+export const WheelVolumeHudSlot = pure(function WheelVolumeHudSlot() {
+  const visible = showWheelVolumeHudSignal.value;
+  const muted = mutedSignal.value;
+  const volume = volumeSignal.value;
+  const effectiveRatio = muted ? 0 : Math.min(1, Math.max(0, volume));
+  const pct = Math.round(effectiveRatio * 100);
+  return (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none fixed right-5 sm:right-6 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2.5 px-2.5 py-3 rounded-full bg-[#0e111a]/92 border border-white/14 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-[opacity,transform] duration-150 ease-out ${
+        visible ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-2'
+      }`}
+    >
+      <span className="font-mono text-tiny font-medium text-ink-osd tabular-nums leading-none min-w-[4ch] text-center">
+        {pct}%
+      </span>
+      <div className="relative w-1.5 h-32 rounded-full bg-white/18 overflow-hidden">
+        <div
+          className={`h-full w-full origin-bottom rounded-full ${
+            muted || effectiveRatio <= 0.001 ? 'bg-white/30' : 'bg-sky-400'
+          }`}
+          style={{ transform: `scaleY(${effectiveRatio})` }}
+        />
+      </div>
+      <SpeakerIcon
+        muted={muted}
+        volume={volume}
+        className={`size-4 shrink-0 ${
+          muted || effectiveRatio <= 0.001 ? 'text-ink-subtle' : 'text-ink-control'
+        }`}
+      />
     </div>
   );
 });
@@ -396,6 +433,7 @@ export const ConversionDialogSlot = pure(function ConversionDialogSlot({
     format: ConversionFormatId,
     options: ConversionOptions,
     ffmpegVariant?: FfmpegDownloadVariant,
+    videoCoverImage?: ConversionImageSource | null,
   ) => void;
   onClose: () => void;
 }) {

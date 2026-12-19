@@ -17,6 +17,7 @@ import type { HistoryEntry, PersistedState } from '../storage';
 export const DRAWER_HIDE_DELAY_MS = 500;
 export const CONTROLS_HIDE_DELAY_MS = 2200;
 export const OSD_DURATION_MS = 1350;
+export const WHEEL_VOLUME_HUD_DURATION_MS = 1100;
 
 export type PendingHistoryDelete =
   | { kind: 'single'; entry: HistoryEntry }
@@ -101,6 +102,7 @@ export const isDragOverSignal = signal<boolean>(false);
 
 export const osdTextSignal = signal<string | null>(null);
 export const osdVisibleSignal = signal<boolean>(false);
+export const wheelVolumeHudVisibleSignal = signal<boolean>(false);
 export const activeErrorSignal = signal<ActiveErrorState | null>(null);
 
 // Synchronized from App's playback backend router so computed chrome signals stay pure
@@ -133,6 +135,13 @@ export const showControlsSignal = computed<boolean>(
       controlsVisibleSignal.value),
 );
 
+export const showWheelVolumeHudSignal = computed<boolean>(
+  () =>
+    wheelVolumeHudVisibleSignal.value &&
+    !showControlsSignal.value &&
+    !anyOverlayOpenSignal.value,
+);
+
 export const hideCursorSignal = computed<boolean>(
   () =>
     usingMouseSignal.value &&
@@ -148,6 +157,7 @@ export const hideCursorSignal = computed<boolean>(
 // Timer-backed UI Actions (keeps timers out of App render scope)
 // =========================================================================
 let osdTimer: number | null = null;
+let wheelVolumeHudTimer: number | null = null;
 let hideControlsTimer: number | null = null;
 let drawerLeaveTimer: number | null = null;
 let lastControlsBumpMs = 0;
@@ -200,7 +210,33 @@ export function clearOsdTimer(): void {
   }
 }
 
+export function hideWheelVolumeHud(): void {
+  if (wheelVolumeHudTimer !== null) {
+    window.clearTimeout(wheelVolumeHudTimer);
+    wheelVolumeHudTimer = null;
+  }
+  if (wheelVolumeHudVisibleSignal.peek()) {
+    wheelVolumeHudVisibleSignal.value = false;
+  }
+}
+
+export function showWheelVolumeHud(): void {
+  if (showControlsSignal.peek() || anyOverlayOpenSignal.peek()) {
+    hideWheelVolumeHud();
+    return;
+  }
+  wheelVolumeHudVisibleSignal.value = true;
+  if (wheelVolumeHudTimer !== null) {
+    window.clearTimeout(wheelVolumeHudTimer);
+  }
+  wheelVolumeHudTimer = window.setTimeout(() => {
+    wheelVolumeHudTimer = null;
+    wheelVolumeHudVisibleSignal.value = false;
+  }, WHEEL_VOLUME_HUD_DURATION_MS);
+}
+
 export function bumpControlsActivity(): void {
+  hideWheelVolumeHud();
   const now = performance.now();
   if (controlsVisibleSignal.peek() && now - lastControlsBumpMs < 120) {
     return;
@@ -260,4 +296,5 @@ export function cancelAllUiTimers(): void {
   }
   clearDrawerLeaveTimer();
   clearOsdTimer();
+  hideWheelVolumeHud();
 }
