@@ -33,5 +33,8 @@ Thumbs.db
 
 # AI Studio chat attachment screenshots
 /public/assets/aistudio/
+
+# Others
 ~/.tauri/velox-player.key
 ~/.tauri/velox-player.key.pub
+.ua/

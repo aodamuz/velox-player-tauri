@@ -72,6 +72,13 @@
       "source": "wshobson/agents",
       "sourceType": "github"
     },
+    "ub-mode": {
+      "commit": "3da62bf3fcfd2034de41f30d920d2739e566171f",
+      "computedHash": "e0ab965e4367a86ece58520732a16d1a9bd4d5dcca3f49aabd440c7a01d300f0",
+      "skillPath": "SKILL.md",
+      "source": "unclebob/ub-mode",
+      "sourceType": "github"
+    },
     "vite": {
       "commit": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
       "computedHash": "db9eea82d8bf6ce0f60a4a1d94a626c718df7d97160b5f1d5b150647e0c401b3",
