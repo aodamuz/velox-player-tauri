@@ -25,7 +25,8 @@ export function buildDownloadUrl({ repo, tag, filename }) {
   if (!cleanFile) {
     throw new Error('Missing asset filename');
   }
-  return `https://github.com/${cleanRepo}/releases/download/${encodeURIComponent(cleanTag)}/${encodeURIComponent(cleanFile)}`;
+  const releaseFilename = cleanFile.replaceAll(' ', '.');
+  return `https://github.com/${cleanRepo}/releases/download/${encodeURIComponent(cleanTag)}/${encodeURIComponent(releaseFilename)}`;
 }
 
 export function createLatestJsonManifest({
