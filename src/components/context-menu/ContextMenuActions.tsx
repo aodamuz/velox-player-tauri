@@ -5,10 +5,11 @@ import {
   ConversionFormatOption,
   ResolvedContextTarget,
 } from '../../converter';
-import { FolderOpenIcon, PauseIcon, PlayIcon, TrashIcon } from '../Icons';
+import { FolderOpenIcon, PauseIcon, PlayIcon, RefreshIcon, TrashIcon } from '../Icons';
 import type { PaletteId, SensitivityId, VisualizerMode } from '../visualizer/visualizerOptions';
 import { ContextMenuItem } from './ContextMenuItem';
 import { ConvertSubmenu } from './ConvertSubmenu';
+import { getViewportBounds, shouldOpenSubmenuOnHover } from './floatingPosition';
 import { VisualizerSubmenu } from './VisualizerSubmenu';
 
 type SubmenuId = 'visualizer' | 'convert';
@@ -30,6 +31,7 @@ interface ContextMenuActionsProps {
   visualizerPalette: PaletteId;
   visualizerSensitivity: SensitivityId;
   visualizerTitleVisible: boolean;
+  keepAwake: boolean;
   onRunAndClose: (action: () => void) => void;
   onTogglePlayPause: () => void;
   onOpenFile: () => void;
@@ -45,6 +47,8 @@ interface ContextMenuActionsProps {
   onSelectVisualizerPalette: (palette: PaletteId) => void;
   onSelectVisualizerSensitivity: (sensitivity: SensitivityId) => void;
   onToggleVisualizerTitle: () => void;
+  onToggleKeepAwake: () => void;
+  onCheckUpdates: () => void;
 }
 
 export function ContextMenuActions({
@@ -61,6 +65,7 @@ export function ContextMenuActions({
   visualizerPalette,
   visualizerSensitivity,
   visualizerTitleVisible,
+  keepAwake,
   onRunAndClose,
   onTogglePlayPause,
   onOpenFile,
@@ -76,6 +81,8 @@ export function ContextMenuActions({
   onSelectVisualizerPalette,
   onSelectVisualizerSensitivity,
   onToggleVisualizerTitle,
+  onToggleKeepAwake,
+  onCheckUpdates,
 }: ContextMenuActionsProps) {
   const historyItem = target.mode === 'history-item' ? target.items[0] : undefined;
   const isCurrentAudio = target.mode === 'current' && Boolean(target.items[0]?.isAudio);
@@ -110,6 +117,15 @@ export function ContextMenuActions({
   const handleSubmenuEnter = useCallback(
     (id: SubmenuId, pointerType?: string) => {
       if (pointerType === 'touch') return;
+      const vp = getViewportBounds();
+      if (
+        !shouldOpenSubmenuOnHover({
+          viewportWidth: vp.width,
+          submenuWidth: id === 'visualizer' ? 216 : 192,
+        })
+      ) {
+        return;
+      }
       clearTimers();
       const current = openSubmenuRef.current;
       if (current === null || current === id) {
@@ -162,9 +178,13 @@ export function ContextMenuActions({
     [handleSubmenuLeave],
   );
   const handleVisualizerToggle = useCallback(
-    () => handleSubmenuToggle('visualizer'),
+    () => handleSubmenuToggle('visualizer', true),
     [handleSubmenuToggle],
   );
+  const handleCloseSubmenu = useCallback(() => {
+    clearTimers();
+    setOpenSubmenu(null);
+  }, [clearTimers]);
   const handleSelectMode = useCallback(
     (m: VisualizerMode) => onRunAndClose(() => onSelectVisualizerMode(m)),
     [onRunAndClose, onSelectVisualizerMode],
@@ -221,6 +241,7 @@ export function ContextMenuActions({
             onPointerEnter={handleVisualizerEnter}
             onPointerLeave={handleVisualizerLeave}
             onToggle={handleVisualizerToggle}
+            onCloseSubmenu={handleCloseSubmenu}
             onSelectMode={handleSelectMode}
             onSelectPalette={handleSelectPalette}
             onSelectSensitivity={handleSelectSensitivity}
@@ -261,6 +282,7 @@ export function ContextMenuActions({
         onPointerEnter={handleConvertEnter}
         onPointerLeave={handleConvertLeave}
         onOpen={handleConvertOpen}
+        onCloseSubmenu={handleCloseSubmenu}
         onSelectFormat={handleSelectConvertFormat}
         onPickOtherFile={handlePickOtherConvertFile}
       />
@@ -310,12 +332,29 @@ export function ContextMenuActions({
       )}
 
       {target.mode !== 'history-item' && (
-        <ContextMenuItem
-          icon={<FolderOpenIcon className="size-4" />}
-          label="Abrir archivo…"
-          divided
-          onSelect={() => onRunAndClose(onOpenFile)}
-        />
+        <>
+          <ContextMenuItem
+            icon={
+              <span className={keepAwake ? 'text-sky-400 font-semibold' : 'text-ink-soft font-semibold'}>
+                {keepAwake ? '◉' : '○'}
+              </span>
+            }
+            label="Mantener pantalla encendida"
+            divided
+            onSelect={() => onRunAndClose(onToggleKeepAwake)}
+          />
+          <ContextMenuItem
+            icon={<FolderOpenIcon className="size-4" />}
+            label="Abrir archivo…"
+            divided
+            onSelect={() => onRunAndClose(onOpenFile)}
+          />
+          <ContextMenuItem
+            icon={<RefreshIcon className="size-4" />}
+            label="Buscar actualizaciones…"
+            onSelect={() => onRunAndClose(onCheckUpdates)}
+          />
+        </>
       )}
     </>
   );

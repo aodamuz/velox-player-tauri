@@ -32,7 +32,7 @@ export function ContextMenuItem({
       } ${divided ? 'border-t border-border-subtle mt-1 pt-2' : ''}`}
     >
       <span className="size-4 shrink-0 flex items-center justify-center">{icon}</span>
-      <span>{label}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
     </button>
   );
 }

@@ -16,6 +16,7 @@ import {
   LazyConversionPanel,
   LazyHistoryDrawer,
   LazyPlayerControlBar,
+  LazyUpdatePanel,
   LazyVideoEnginePrompt,
   preloadContextMenu,
   preloadPlayerOverlays,
@@ -35,15 +36,23 @@ import {
 } from './mediaEngine';
 import { useAudioEngine } from './modules/useAudioEngine';
 import { useConversionEngine } from './modules/useConversionEngine';
+import { useKeepAwake } from './modules/useKeepAwake';
+import { useUpdater } from './modules/useUpdater';
 import { useVideoEngine } from './modules/useVideoEngine';
+import { getKeepAwakeStatus } from './keepAwake';
 import {
   createIdlePlaybackSnapshot,
+  dedupeById,
   formatErrorDetail,
   formatMediaPlaybackError,
   getNextPlaylistIndexOnEnd,
   isAbortError,
+  mergePlaylistItems,
   resolveHistoryEntryPath,
+  resolveNextAction,
   resolvePlaybackBackend,
+  resolvePrevAction,
+  shouldMergeOsOpenBurst,
   shouldShowVideoEnginePrompt,
   shouldUseTransparentWebview,
 } from './playerState';
@@ -100,13 +109,27 @@ export function App() {
     playbackClockRef.current = new PlaybackClock();
   }
   const [volume, setVolume] = useState<number>(initialPrefs.volume);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
   const [muted, setMuted] = useState<boolean>(initialPrefs.muted);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const [compressorEnabled, setCompressorEnabled] = useState<boolean>(
     initialPrefs.compressorEnabled,
   );
+  const compressorRef = useRef(compressorEnabled);
+  compressorRef.current = compressorEnabled;
+  const [keepAwake, setKeepAwake] = useState<boolean>(initialPrefs.keepAwake);
+  const keepAwakeRef = useRef(keepAwake);
+  keepAwakeRef.current = keepAwake;
   const [speed, setSpeed] = useState<number>(1.0);
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
   const [looping, setLooping] = useState<boolean>(false);
+  const loopingRef = useRef(looping);
+  loopingRef.current = looping;
   const [fullscreen, setFullscreen] = useState<boolean>(false);
+  const lastOsOpenTimeRef = useRef<number>(0);
 
   const { usingMouse, showHistoryButton } = useInputMode();
   const usingMouseRef = useRef(usingMouse);
@@ -129,6 +152,8 @@ export function App() {
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const controlsVisibleRef = useRef<boolean>(true);
   controlsVisibleRef.current = controlsVisible;
+  const hoveringControlsRef = useRef<boolean>(false);
+  const [hoveringControls, setHoveringControls] = useState<boolean>(false);
   const hideControlsTimerRef = useRef<number | null>(null);
   const lastControlsBumpMsRef = useRef<number>(0);
   const [draggingSeek, setDraggingSeek] = useState<boolean>(false);
@@ -171,6 +196,8 @@ export function App() {
     }, OSD_DURATION_MS - 250);
   }, []);
 
+  const playlistRef = useRef<MediaItem[]>(playlist);
+  playlistRef.current = playlist;
   const currentItem = playlist[currentIndex] ?? null;
   const currentItemRef = useRef<MediaItem | null>(null);
   currentItemRef.current = currentItem;
@@ -187,20 +214,19 @@ export function App() {
   playbackRefs.current.currentIndex = currentIndex;
   playbackRefs.current.playlistLength = playlist.length;
   playbackRefs.current.onAdvanceNext = (idx: number) => {
+    const nextItem = playlistRef.current[idx];
+    if (!nextItem) return;
     playbackClockRef.current?.reset();
     setCurrentIndex(idx);
-    const nextItem = playlist[idx];
-    if (nextItem) {
-      setHistory((prev) =>
-        recordHistoryEntry(prev, {
-          id: nextItem.id,
-          title: nextItem.title,
-          subtitle: nextItem.subtitle,
-          isAudio: nextItem.isAudio,
-        }),
-      );
-      showOsd(nextItem.title);
-    }
+    setHistory((prev) =>
+      recordHistoryEntry(prev, {
+        id: nextItem.id,
+        title: nextItem.title,
+        subtitle: nextItem.subtitle,
+        isAudio: nextItem.isAudio,
+      }),
+    );
+    showOsd(nextItem.title);
   };
 
   const handleVideoEndReached = useCallback(() => {
@@ -224,6 +250,12 @@ export function App() {
     onShowOsd: showOsd,
     onReportError: reportError,
   });
+
+  // =========================================================================
+  // Independent Engine: Signed Automatic & Manual Updates (Tauri v2 Updater)
+  // =========================================================================
+  const { updater, checkForUpdates, installUpdate, dismissPanel: dismissUpdatePanel } =
+    useUpdater(showOsd);
 
   // =========================================================================
   // Independent Engine 2: Native 4K60 Desktop Video (libmpv gpu-next+d3d11va)
@@ -295,9 +327,16 @@ export function App() {
     onReportError: reportError,
   });
 
+  useKeepAwake({
+    enabled: keepAwake,
+    hasSource,
+    isPlaying,
+    isDesktop: isDesktopTauri,
+  });
+
   // Debounce localStorage writes so rapid volume drags don't serialize JSON on every pixel
-  const latestStateRef = useRef({ volume, muted, compressorEnabled, history });
-  latestStateRef.current = { volume, muted, compressorEnabled, history };
+  const latestStateRef = useRef({ volume, muted, compressorEnabled, keepAwake, history });
+  latestStateRef.current = { volume, muted, compressorEnabled, keepAwake, history };
   const isInitialPersistRef = useRef(true);
   const dirtyPersistRef = useRef(false);
 
@@ -314,7 +353,7 @@ export function App() {
       dirtyPersistRef.current = false;
     }, PERSIST_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [volume, muted, compressorEnabled, isDesktopTauri, persistedHistoryDep]);
+  }, [volume, muted, compressorEnabled, keepAwake, isDesktopTauri, persistedHistoryDep]);
 
   useEffect(() => {
     const flush = () => {
@@ -374,10 +413,31 @@ export function App() {
       window.clearTimeout(hideControlsTimerRef.current);
     }
     hideControlsTimerRef.current = window.setTimeout(() => {
+      if (hoveringControlsRef.current) return;
       controlsVisibleRef.current = false;
       setControlsVisible(false);
     }, CONTROLS_HIDE_DELAY_MS);
   }, []);
+
+  const handleControlBarHoverChange = useCallback(
+    (hovering: boolean) => {
+      hoveringControlsRef.current = hovering;
+      setHoveringControls(hovering);
+      if (hovering) {
+        if (hideControlsTimerRef.current !== null) {
+          window.clearTimeout(hideControlsTimerRef.current);
+          hideControlsTimerRef.current = null;
+        }
+        if (!controlsVisibleRef.current) {
+          controlsVisibleRef.current = true;
+          setControlsVisible(true);
+        }
+      } else {
+        bumpControlsActivity();
+      }
+    },
+    [bumpControlsActivity],
+  );
 
   useEffect(() => {
     bumpControlsActivity();
@@ -414,7 +474,7 @@ export function App() {
   }, []);
 
   const loadPaths = useCallback(
-    (incoming: string[]) => {
+    (incoming: string[], options?: { mergeBurst?: boolean }) => {
       const paths = incoming.filter(isSupportedMediaPath);
       if (paths.length === 0) {
         showOsd('Formato no compatible');
@@ -423,7 +483,7 @@ export function App() {
 
       paths.sort((a, b) => naturalCompare(a, b));
 
-      const items: MediaItem[] = paths.map((p) => {
+      const rawItems: MediaItem[] = paths.map((p) => {
         const id = `path::${p}`;
         const existing = sessionFilesRef.current.get(id);
         if (existing) return existing;
@@ -431,10 +491,47 @@ export function App() {
         sessionFilesRef.current.set(id, item);
         return item;
       });
+      const items = dedupeById(rawItems);
+      if (items.length === 0) {
+        showOsd('Formato no compatible');
+        return;
+      }
+
+      const now = performance.now();
+      const shouldMerge =
+        Boolean(options?.mergeBurst) &&
+        playlistRef.current.length > 0 &&
+        shouldMergeOsOpenBurst(lastOsOpenTimeRef.current, now);
+
+      if (options?.mergeBurst) {
+        lastOsOpenTimeRef.current = now;
+      } else {
+        lastOsOpenTimeRef.current = 0;
+      }
+
+      if (shouldMerge) {
+        const merged = mergePlaylistItems(
+          playlistRef.current,
+          items,
+          currentItemRef.current?.id ?? null,
+          naturalCompare,
+        );
+        if (merged.addedCount > 0) {
+          playlistRef.current = merged.items;
+          setPlaylist(merged.items);
+          setCurrentIndex(merged.currentIndex);
+          showOsd(
+            `${merged.items.length} archivos en la lista (${merged.currentIndex + 1}/${merged.items.length})`,
+          );
+          bumpControlsActivity();
+        }
+        return;
+      }
 
       const first = items[0];
       clearError();
       playbackClockRef.current?.reset();
+      playlistRef.current = items;
       setPlaylist(items);
       setCurrentIndex(0);
       setHistory((prev) =>
@@ -445,7 +542,7 @@ export function App() {
           isAudio: first.isAudio,
         }),
       );
-      showOsd(first.title);
+      showOsd(items.length > 1 ? `${first.title} (1/${items.length})` : first.title);
       bumpControlsActivity();
     },
     [bumpControlsActivity, clearError, showOsd],
@@ -485,6 +582,8 @@ export function App() {
 
     playbackClockRef.current?.set(idle.currentTime, idle.duration);
     clearError();
+    lastOsOpenTimeRef.current = 0;
+    playlistRef.current = [];
     setPlaylist([]);
     setCurrentIndex(idle.currentIndex);
     setIsPlaying(idle.isPlaying);
@@ -498,6 +597,9 @@ export function App() {
     setControlsVisible(true);
   }, [audioEngine.stop, clearError, videoEngine.stop, videoEngine.resetInstallState]);
 
+  const shellCallbacksRef = useRef({ loadPaths, reportError, resetPlayer });
+  shellCallbacksRef.current = { loadPaths, reportError, resetPlayer };
+
   // Desktop shell integration (file associations, native drag-drop, reset on hide-to-tray)
   useEffect(() => {
     let disposed = false;
@@ -506,7 +608,7 @@ export function App() {
     void (async () => {
       try {
         const unlistenReset = await listenResetPlayer(() => {
-          resetPlayer();
+          shellCallbacksRef.current.resetPlayer();
         });
         if (disposed) {
           unlistenReset();
@@ -514,25 +616,34 @@ export function App() {
         }
         unlisteners.push(unlistenReset);
 
-        const pending = await takePendingFiles((err) =>
-          reportError('Error al leer archivos iniciales', err),
-        );
-        if (!disposed && pending.length > 0) {
-          loadPaths(pending);
-        }
-
+        // Subscribe BEFORE draining pending files so single-instance events arriving during startup are never missed
         const unlistenOpen = await listenOpenFiles((paths) => {
-          loadPaths(paths);
+          shellCallbacksRef.current.loadPaths(paths, { mergeBurst: true });
         });
+        if (disposed) {
+          unlistenOpen();
+          return;
+        }
         unlisteners.push(unlistenOpen);
 
+        const pending = await takePendingFiles((err) =>
+          shellCallbacksRef.current.reportError('Error al leer archivos iniciales', err),
+        );
+        if (!disposed && pending.length > 0) {
+          shellCallbacksRef.current.loadPaths(pending, { mergeBurst: true });
+        }
+
         const unlistenDrop = await listenNativeDrop(setIsDragOver, (paths) => {
-          loadPaths(paths);
+          shellCallbacksRef.current.loadPaths(paths);
         });
+        if (disposed) {
+          unlistenDrop();
+          return;
+        }
         unlisteners.push(unlistenDrop);
       } catch (err) {
         if (!disposed) {
-          reportError('Error al iniciar integración de escritorio', err);
+          shellCallbacksRef.current.reportError('Error al iniciar integración de escritorio', err);
         }
       }
     })();
@@ -543,7 +654,7 @@ export function App() {
         unlisten();
       }
     };
-  }, [loadPaths, reportError, resetPlayer]);
+  }, []);
 
   const loadFiles = useCallback(
     (incoming: FileList | File[], startWithId?: string) => {
@@ -555,7 +666,7 @@ export function App() {
 
       files.sort((a, b) => naturalCompare(a.name, b.name));
 
-      const items: MediaItem[] = files.map((file) => {
+      const rawItems: MediaItem[] = files.map((file) => {
         const id = buildMediaId(file);
         const existing = sessionFilesRef.current.get(id);
         if (existing) return existing;
@@ -570,6 +681,11 @@ export function App() {
         sessionFilesRef.current.set(id, item);
         return item;
       });
+      const items = dedupeById(rawItems);
+      if (items.length === 0) {
+        showOsd('Formato no compatible');
+        return;
+      }
 
       const targetIdx = startWithId
         ? Math.max(
@@ -581,6 +697,7 @@ export function App() {
 
       clearError();
       playbackClockRef.current?.reset();
+      playlistRef.current = items;
       setPlaylist(items);
       setCurrentIndex(targetIdx);
       setHistory((prev) =>
@@ -591,7 +708,9 @@ export function App() {
           isAudio: first.isAudio,
         }),
       );
-      showOsd(first.title);
+      showOsd(
+        items.length > 1 ? `${first.title} (${targetIdx + 1}/${items.length})` : first.title,
+      );
       bumpControlsActivity();
     },
     [bumpControlsActivity, clearError, showOsd],
@@ -599,7 +718,7 @@ export function App() {
 
   const selectPlaylistIndex = useCallback(
     (idx: number) => {
-      const item = playlist[idx];
+      const item = playlistRef.current[idx];
       if (!item) return;
       clearError();
       playbackClockRef.current?.reset();
@@ -615,7 +734,7 @@ export function App() {
       showOsd(item.title);
       bumpControlsActivity();
     },
-    [playlist, clearError, showOsd, bumpControlsActivity],
+    [clearError, showOsd, bumpControlsActivity],
   );
 
   const openHistoryEntry = useCallback(
@@ -982,28 +1101,28 @@ export function App() {
           break;
         }
         case 'AdjustVolume': {
-          setVolume((prev) => {
-            const next = Math.min(1, Math.max(0, prev + action.delta));
-            if (actionStateRef.current.muted && next > 0) setMuted(false);
-            showOsd(`Volumen ${Math.round(next * 100)}%`);
-            return next;
-          });
+          const next = Math.min(1, Math.max(0, volumeRef.current + action.delta));
+          volumeRef.current = next;
+          setVolume(next);
+          if (mutedRef.current && next > 0) {
+            mutedRef.current = false;
+            setMuted(false);
+          }
+          showOsd(`Volumen ${Math.round(next * 100)}%`);
           break;
         }
         case 'ToggleMute': {
-          setMuted((prev) => {
-            const next = !prev;
-            showOsd(next ? 'Silenciado' : 'Sonido activado');
-            return next;
-          });
+          const next = !mutedRef.current;
+          mutedRef.current = next;
+          setMuted(next);
+          showOsd(next ? 'Silenciado' : 'Sonido activado');
           break;
         }
         case 'ToggleCompressor': {
-          setCompressorEnabled((prev) => {
-            const next = !prev;
-            showOsd(next ? 'Nivelador de volumen: Activado' : 'Nivelador de volumen: Desactivado');
-            return next;
-          });
+          const next = !compressorRef.current;
+          compressorRef.current = next;
+          setCompressorEnabled(next);
+          showOsd(next ? 'Nivelador de volumen: Activado' : 'Nivelador de volumen: Desactivado');
           break;
         }
         case 'ToggleHistory': {
@@ -1033,43 +1152,83 @@ export function App() {
           break;
         }
         case 'AdjustSpeed': {
-          setSpeed((prev) => {
-            const next = Math.min(4.0, Math.max(0.25, Number((prev + action.delta).toFixed(2))));
-            showOsd(`Velocidad ${next.toFixed(2)}x`);
-            return next;
-          });
+          const next = Math.min(
+            4.0,
+            Math.max(0.25, Number((speedRef.current + action.delta).toFixed(2))),
+          );
+          speedRef.current = next;
+          setSpeed(next);
+          showOsd(`Velocidad ${next.toFixed(2)}x`);
           break;
         }
         case 'ResetSpeed': {
+          speedRef.current = 1.0;
           setSpeed(1.0);
           showOsd('Velocidad 1.00x');
           break;
         }
         case 'NextTrack': {
-          if (snap.playlistLength <= 1) {
-            showOsd('Fin de la carpeta');
+          const res = resolveNextAction(
+            snap.currentIndex,
+            snap.playlistLength,
+            snap.hasSource,
+          );
+          if (res.kind === 'none') return;
+          if (res.kind === 'single') {
+            showOsd('Solo hay un archivo en la lista');
             return;
           }
-          const nextIdx = (snap.currentIndex + 1) % snap.playlistLength;
-          selectPlaylistIndex(nextIdx);
+          selectPlaylistIndex(res.index);
           break;
         }
         case 'PrevTrack': {
-          if (snap.playlistLength <= 1) {
-            showOsd('Inicio de la carpeta');
-            return;
+          const res = resolvePrevAction(
+            snap.currentIndex,
+            snap.playlistLength,
+            snap.hasSource,
+          );
+          if (res.kind === 'none') return;
+          if (res.kind === 'restart') {
+            if (snap.needsMpvInstall) return;
+            const clock = playbackClockRef.current!;
+            if (snap.isMpvMode) {
+              void videoEngine.api
+                .seek(0, false)
+                .then(() => videoEngine.api.playPause(true))
+                .catch((err) => reportError('Error al reiniciar video en libmpv', err));
+              clock.setCurrentTime(0);
+              setIsPlaying(true);
+              showOsd('Inicio del archivo');
+              break;
+            }
+            if (!el) return;
+            el.currentTime = 0;
+            clock.setCurrentTime(0);
+            if (el.paused || el.ended) {
+              void el
+                .play()
+                .then(() => {
+                  setIsPlaying(true);
+                })
+                .catch((err) => {
+                  setIsPlaying(false);
+                  if (isAbortError(err) || (err instanceof Error && err.name === 'NotAllowedError')) {
+                    return;
+                  }
+                  reportError('Error al reiniciar reproducción', err);
+                });
+            }
+            showOsd('Inicio del archivo');
+            break;
           }
-          const prevIdx =
-            snap.currentIndex === 0 ? snap.playlistLength - 1 : snap.currentIndex - 1;
-          selectPlaylistIndex(prevIdx);
+          selectPlaylistIndex(res.index);
           break;
         }
         case 'ToggleLoop': {
-          setLooping((prev) => {
-            const next = !prev;
-            showOsd(next ? 'Repetir: Sí' : 'Repetir: No');
-            return next;
-          });
+          const next = !loopingRef.current;
+          loopingRef.current = next;
+          setLooping(next);
+          showOsd(next ? 'Repetir: Sí' : 'Repetir: No');
           break;
         }
         case 'OpenFile': {
@@ -1092,11 +1251,10 @@ export function App() {
   );
 
   const cycleSpeed = useCallback(() => {
-    setSpeed((cur) => {
-      const next = SPEED_PRESETS.find((p) => p > cur + 0.01) ?? SPEED_PRESETS[0];
-      showOsd(`Velocidad ${next.toFixed(2)}x`);
-      return next;
-    });
+    const next = SPEED_PRESETS.find((p) => p > speedRef.current + 0.01) ?? SPEED_PRESETS[0];
+    speedRef.current = next;
+    setSpeed(next);
+    showOsd(`Velocidad ${next.toFixed(2)}x`);
     bumpControlsActivity();
   }, [bumpControlsActivity, showOsd]);
 
@@ -1144,8 +1302,14 @@ export function App() {
       const rect = cachedRect ?? volBarRef.current?.getBoundingClientRect();
       if (!rect) return;
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
-      setVolume((prev) => (Math.abs(prev - ratio) < 0.001 ? prev : ratio));
-      if (actionStateRef.current.muted && ratio > 0) setMuted(false);
+      if (Math.abs(volumeRef.current - ratio) >= 0.001) {
+        volumeRef.current = ratio;
+        setVolume(ratio);
+      }
+      if (mutedRef.current && ratio > 0) {
+        mutedRef.current = false;
+        setMuted(false);
+      }
       const pct = Math.round(ratio * 100);
       if (lastOsdPctRef.current !== pct) {
         lastOsdPctRef.current = pct;
@@ -1237,6 +1401,18 @@ export function App() {
     bumpControlsActivity();
   }, [bumpControlsActivity]);
 
+  const handleToggleKeepAwake = useCallback(() => {
+    const next = !keepAwakeRef.current;
+    keepAwakeRef.current = next;
+    setKeepAwake(next);
+    showOsd(
+      next
+        ? 'Pantalla encendida: Activado'
+        : 'Pantalla encendida: Desactivado',
+    );
+    bumpControlsActivity();
+  }, [bumpControlsActivity, showOsd]);
+
   const handleContextMenuHistoryItem = useCallback(
     (e: TargetedMouseEvent<HTMLElement>, entry: HistoryEntry) => {
       openContextMenuAt(e.clientX, e.clientY, 'history-item', entry.id);
@@ -1253,8 +1429,9 @@ export function App() {
 
   const handleStageMouseMove = useCallback(
     (e: TargetedMouseEvent<HTMLDivElement>) => {
-      if (!usingMouseRef.current) return;
+      // Always wake controls & cursor on movement regardless of viewport width!
       bumpControlsActivity();
+      if (!usingMouseRef.current) return;
       if (e.clientX <= LEFT_TRIGGER_PX && e.clientX >= 0) {
         if (drawerLeaveTimerRef.current !== null) {
           window.clearTimeout(drawerLeaveTimerRef.current);
@@ -1333,6 +1510,7 @@ export function App() {
     showControlBar &&
     (!hasVideo ||
       !isPlaying ||
+      hoveringControls ||
       draggingSeek ||
       draggingVolume ||
       drawerOpen ||
@@ -1342,10 +1520,12 @@ export function App() {
       controlsVisible);
 
   const hideCursor =
+    usingMouse &&
     hasVideo &&
     !showVideoPrompt &&
     isPlaying &&
     !showControls &&
+    !hoveringControls &&
     !drawerOpen &&
     !contextMenu &&
     !pendingDelete &&
@@ -1387,14 +1567,18 @@ export function App() {
     };
   }, [pendingDelete]);
 
+  const keepAwakeStatus = getKeepAwakeStatus(keepAwake, hasSource, isPlaying);
+
   return (
     <div
       ref={containerRef}
+      data-keep-awake={keepAwakeStatus}
       onMouseMove={handleStageMouseMove}
-      onPointerDown={(e) => {
-        if (e.pointerType !== 'mouse') {
-          bumpControlsActivity();
-        }
+      onPointerMove={() => {
+        bumpControlsActivity();
+      }}
+      onPointerDown={() => {
+        bumpControlsActivity();
       }}
       onWheel={handleStageWheel}
       onContextMenu={(e) => {
@@ -1492,8 +1676,8 @@ export function App() {
         onEnded={() => {
           if (isMpvModeRef.current || !isHtmlEngineActive) return;
           setIsPlaying(false);
-          if (!looping && playlist.length > 1) {
-            const nextIdx = (currentIndex + 1) % playlist.length;
+          const nextIdx = getNextPlaylistIndexOnEnd(currentIndex, playlist.length, looping);
+          if (nextIdx !== null) {
             selectPlaylistIndex(nextIdx);
           }
         }}
@@ -1512,29 +1696,14 @@ export function App() {
         className={playbackBackend === 'video-html-web' ? 'size-full object-contain bg-canvas block' : 'hidden'}
       />
 
-      {/* Empty Stage */}
-      {!hasSource && (
-        <EmptyStage
-          history={history}
-          selectedIds={selectedHistoryIds}
-          showFloatingHistoryButton={showHistoryButton}
-          onOpenFile={handleOpenFileClick}
-          onConvertFile={conversionEngine.openFromUi}
-          onSelectHistory={openHistoryEntry}
-          onToggleSelected={toggleSelectHistoryItem}
-          onClearSelection={clearHistorySelection}
-          onDeleteSelected={requestRemoveSelectedHistory}
-          onClearHistory={requestClearHistory}
-          onOpenHistoryDrawer={openDrawerFromTrigger}
-          onContextMenuHistoryItem={handleContextMenuHistoryItem}
-        />
-      )}
+      {/* Empty Stage: solely the large Velox logo and dual-tone 3D animation */}
+      {!hasSource && <EmptyStage onOpenFile={handleOpenFileClick} />}
 
       {/* Now-Playing Top Bar (active video only; audio uses center stage title) */}
       {hasSource && hasVideo && !showVideoPrompt && currentItem && (
         <header
-          className={`pointer-events-none fixed top-0 inset-x-0 z-20 pl-5 pt-[max(1rem,env(safe-area-inset-top))] pb-4 flex items-center justify-between gap-4 transition-opacity duration-100 bg-gradient-to-b from-black/75 to-transparent ${
-            showHistoryButton ? 'pr-36' : 'pr-5'
+          className={`pointer-events-none fixed top-0 inset-x-0 z-20 pl-4 sm:pl-6 pt-[max(1rem,env(safe-area-inset-top))] pb-4 flex items-center justify-between gap-4 transition-opacity duration-150 bg-linear-to-b from-black/75 to-transparent ${
+            showHistoryButton ? 'pr-32 sm:pr-36' : 'pr-4 sm:pr-6'
           } ${showControls ? 'opacity-100' : 'opacity-0'}`}
         >
           <div className="min-w-0 flex items-center gap-2.5">
@@ -1571,11 +1740,11 @@ export function App() {
 
       {/* Drag & drop visual highlight */}
       {isDragOver && (
-        <div className="pointer-events-none fixed inset-3 rounded-2xl border-2 border-dashed border-sky-400/75 bg-sky-400/5 z-40" />
+        <div className="pointer-events-none fixed inset-3 rounded-2xl border-2 border-dashed border-[#00c2ff]/75 bg-[radial-gradient(ellipse_at_center,rgba(255,106,0,0.08),rgba(0,194,255,0.06)_60%,transparent)] z-40" />
       )}
 
-      {/* History Trigger: explicit button on touch/mobile/non-mouse, subtle edge bar on desktop mouse */}
-      {!drawerOpen && showHistoryButton && (
+      {/* History Trigger: shown when media is loaded so the initial screen stays pure logo + 3D animation */}
+      {hasSource && !drawerOpen && showHistoryButton && (
         <button
           type="button"
           onClick={openDrawerFromTrigger}
@@ -1585,7 +1754,7 @@ export function App() {
               : 'Mostrar historial'
           }
           className={`fixed top-[max(0.875rem,env(safe-area-inset-top))] right-3.5 z-20 inline-flex items-center gap-1.5 min-h-10 px-3 rounded-xl bg-surface/96 border border-border-strong text-caption font-medium text-ink-primary hover:text-white hover:bg-panel active:scale-[0.98] shadow-lg transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-            showControls || !hasSource || !hasVideo ? 'opacity-100' : 'opacity-55'
+            showControls || !hasVideo ? 'opacity-100' : 'opacity-55'
           }`}
         >
           <HistoryIcon className="size-4 text-sky-400 shrink-0" />
@@ -1596,7 +1765,7 @@ export function App() {
         </button>
       )}
 
-      {!drawerOpen && !showHistoryButton && (showControls || !hasSource || !hasVideo) && (
+      {hasSource && !drawerOpen && !showHistoryButton && (showControls || !hasVideo) && (
         <button
           type="button"
           aria-label="Abrir historial reciente"
@@ -1650,6 +1819,7 @@ export function App() {
           visualizerPalette={visualizerPalette}
           visualizerSensitivity={visualizerSensitivity}
           visualizerTitleVisible={visualizerTitleVisible}
+          keepAwake={keepAwake}
           onClose={closeContextMenu}
           onTogglePlayPause={handleTogglePlayPause}
           onOpenFile={handleOpenFileClick}
@@ -1665,6 +1835,8 @@ export function App() {
           onSelectVisualizerPalette={handleSelectVisualizerPalette}
           onSelectVisualizerSensitivity={handleSelectVisualizerSensitivity}
           onToggleVisualizerTitle={handleToggleVisualizerTitle}
+          onToggleKeepAwake={handleToggleKeepAwake}
+          onCheckUpdates={checkForUpdates}
         />
       )}
 
@@ -1690,12 +1862,12 @@ export function App() {
         />
       )}
 
-      {/* OSD Top Pill */}
+      {/* OSD Top Pill (positioned below mobile header safe zone to prevent overlap) */}
       {osdText && (
         <div
           role="status"
           aria-live="polite"
-          className={`pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 max-w-[calc(100vw-32px)] min-w-44 px-4 h-8.5 rounded-full bg-surface/96 border border-border-strong flex items-center justify-center text-caption font-medium text-ink-osd shadow-xl transition-opacity duration-100 z-40 ${
+          className={`pointer-events-none fixed top-20 sm:top-5 left-1/2 -translate-x-1/2 max-w-[calc(100vw-32px)] min-w-40 px-4 h-8.5 rounded-full bg-[#0e111a]/95 border border-white/14 flex items-center justify-center text-caption font-medium text-ink-osd shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-opacity duration-150 z-40 ${
             osdVisible ? 'opacity-100' : 'opacity-0'
           }`}
         >
@@ -1720,6 +1892,7 @@ export function App() {
           showControls={showControls}
           volBarRef={volBarRef}
           onActivity={bumpControlsActivity}
+          onHoverChange={handleControlBarHoverChange}
           onDragSeekChange={setDraggingSeek}
           onDragVolumeChange={setDraggingVolume}
           onSeekRatio={handleSeekRatio}
@@ -1735,6 +1908,16 @@ export function App() {
           error={activeError}
           hasBottomBar={showControlBar}
           onDismiss={clearError}
+        />
+      )}
+
+      {updater.panelOpen && (
+        <LazyUpdatePanel
+          snapshot={updater}
+          hasBottomBar={showControlBar}
+          onCheckNow={checkForUpdates}
+          onInstall={installUpdate}
+          onDismiss={dismissUpdatePanel}
         />
       )}
 

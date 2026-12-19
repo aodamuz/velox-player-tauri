@@ -137,6 +137,15 @@ export async function setNativeFullscreen(
   }
 }
 
+export async function setNativeKeepAwake(enabled: boolean): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    await invoke<void>('set_keep_awake', { enabled });
+  } catch {
+    // Non-fatal: web wake lock or libmpv screensaver guard remains active.
+  }
+}
+
 export async function listenMpvState(cb: (state: MpvStatePayload) => void): Promise<UnlistenFn> {
   if (!isTauri()) return () => {};
   const { listen } = await import('@tauri-apps/api/event');

@@ -24,6 +24,7 @@ export function ContextMenu({
   visualizerPalette,
   visualizerSensitivity,
   visualizerTitleVisible,
+  keepAwake,
   onClose,
   onTogglePlayPause,
   onOpenFile,
@@ -39,6 +40,8 @@ export function ContextMenu({
   onSelectVisualizerPalette,
   onSelectVisualizerSensitivity,
   onToggleVisualizerTitle,
+  onToggleKeepAwake,
+  onCheckUpdates,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -133,6 +136,7 @@ export function ContextMenu({
         visualizerPalette={visualizerPalette}
         visualizerSensitivity={visualizerSensitivity}
         visualizerTitleVisible={visualizerTitleVisible}
+        keepAwake={keepAwake}
         onRunAndClose={runAndClose}
         onTogglePlayPause={onTogglePlayPause}
         onOpenFile={onOpenFile}
@@ -148,6 +152,8 @@ export function ContextMenu({
         onSelectVisualizerPalette={onSelectVisualizerPalette}
         onSelectVisualizerSensitivity={onSelectVisualizerSensitivity}
         onToggleVisualizerTitle={onToggleVisualizerTitle}
+        onToggleKeepAwake={onToggleKeepAwake}
+        onCheckUpdates={onCheckUpdates}
       />
     </div>
   );

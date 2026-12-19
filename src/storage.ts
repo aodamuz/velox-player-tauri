@@ -14,8 +14,13 @@ export interface PersistedState {
   volume: number;
   muted: boolean;
   compressorEnabled: boolean;
+  keepAwake: boolean;
   history: HistoryEntry[];
 }
+
+export type PersistedStateInput = Omit<PersistedState, 'keepAwake'> & {
+  keepAwake?: boolean;
+};
 
 interface StoredPersistedState extends Partial<PersistedState> {
   audioDefaultVersion?: number;
@@ -26,6 +31,7 @@ export function defaultState(): PersistedState {
     volume: 0.85,
     muted: false,
     compressorEnabled: false,
+    keepAwake: true,
     history: [],
   };
 }
@@ -46,12 +52,13 @@ export function loadPersistedState(persistHistory = true): PersistedState {
       typeof parsed.compressorEnabled === 'boolean'
         ? parsed.compressorEnabled
         : def.compressorEnabled;
+    const keepAwake = typeof parsed.keepAwake === 'boolean' ? parsed.keepAwake : def.keepAwake;
 
     if (!persistHistory) {
       if (Array.isArray(parsed.history) && parsed.history.length > 0) {
-        savePersistedState({ volume, muted, compressorEnabled, history: [] }, false);
+        savePersistedState({ volume, muted, compressorEnabled, keepAwake, history: [] }, false);
       }
-      return { volume, muted, compressorEnabled, history: [] };
+      return { volume, muted, compressorEnabled, keepAwake, history: [] };
     }
 
     const history = Array.isArray(parsed.history)
@@ -66,18 +73,19 @@ export function loadPersistedState(persistHistory = true): PersistedState {
           .slice(0, MAX_HISTORY_ITEMS)
       : [];
 
-    return { volume, muted, compressorEnabled, history };
+    return { volume, muted, compressorEnabled, keepAwake, history };
   } catch {
     return defaultState();
   }
 }
 
-export function savePersistedState(state: PersistedState, persistHistory = true): void {
+export function savePersistedState(state: PersistedStateInput, persistHistory = true): void {
   try {
     const trimmed: PersistedState & { audioDefaultVersion: number } = {
       volume: Math.min(1, Math.max(0, state.volume)),
       muted: state.muted,
       compressorEnabled: state.compressorEnabled,
+      keepAwake: typeof state.keepAwake === 'boolean' ? state.keepAwake : true,
       history: persistHistory ? state.history.slice(0, MAX_HISTORY_ITEMS) : [],
       audioDefaultVersion: AUDIO_DEFAULT_VERSION,
     };

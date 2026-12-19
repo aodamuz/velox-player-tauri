@@ -22,6 +22,8 @@ function SeekBarInner({
   const rectRef = useRef<DOMRect | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const lastTooltipTextRef = useRef<string>('');
+  const draggingRef = useRef<boolean>(dragging);
+  draggingRef.current = dragging;
 
   const measureBar = (): DOMRect | null => {
     const rect = barRef.current?.getBoundingClientRect() ?? null;
@@ -53,23 +55,32 @@ function SeekBarInner({
   };
 
   const handlePointerDown = (e: TargetedPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     measureBar();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors on synthetic events
+    }
+    draggingRef.current = true;
     onDragChange(true);
     onSeekRatio(computeRatio(e.clientX));
   };
 
   const handlePointerMove = (e: TargetedPointerEvent<HTMLDivElement>) => {
     updateTooltip(e.clientX);
-    if (dragging) {
+    if (draggingRef.current) {
       onSeekRatio(computeRatio(e.clientX));
     }
   };
 
   const handlePointerUp = (e: TargetedPointerEvent<HTMLDivElement>) => {
-    if (dragging) {
+    if (draggingRef.current) {
+      draggingRef.current = false;
       onDragChange(false);
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
     }
     rectRef.current = null;
   };
@@ -132,9 +143,9 @@ function SeekBarInner({
         className="pointer-events-none opacity-0 transition-opacity duration-75 absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-surface border border-border-strong font-mono text-micro font-medium text-ink-primary whitespace-nowrap tabular-nums shadow-lg"
       />
 
-      <div className="relative w-full h-1 group-hover:h-1.5 rounded-full bg-white/15">
+      <div className="relative w-full h-1 group-hover:h-1.5 rounded-full bg-white/15 transition-[height] duration-150">
         <div
-          className="h-full w-full origin-left rounded-full bg-sky-400"
+          className="h-full w-full origin-left rounded-full bg-linear-to-r from-[#ff6a00] via-[#ffaa3b] to-[#00c2ff]"
           style={{ transform: `scaleX(${progressRatio})` }}
         />
         <div
@@ -142,8 +153,8 @@ function SeekBarInner({
           style={{ transform: `translate3d(${progressPct}%, 0, 0)` }}
         >
           <div
-            className={`absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 size-3 rounded-full bg-white shadow-md transition-transform duration-75 ${
-              dragging ? 'scale-125' : 'scale-75 opacity-85 group-hover:scale-100 group-hover:opacity-100'
+            className={`absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 size-3 rounded-full bg-white shadow-[0_0_12px_rgba(0,194,255,0.55)] transition-transform duration-100 ${
+              dragging ? 'scale-125' : 'scale-75 opacity-90 group-hover:scale-100 group-hover:opacity-100'
             }`}
           />
         </div>

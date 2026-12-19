@@ -1,8 +1,13 @@
+import fs from 'node:fs';
 import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import tailwindcss from '@tailwindcss/vite';
 
 const host = process.env.TAURI_DEV_HOST;
+const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+  version?: string;
+};
+const appVersion = typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0';
 
 export default defineConfig(({ command }) => {
   const isBuild = command === 'build';
@@ -14,8 +19,11 @@ export default defineConfig(({ command }) => {
     define: isBuild
       ? {
           'process.env.NODE_ENV': JSON.stringify('production'),
+          __APP_VERSION__: JSON.stringify(appVersion),
         }
-      : undefined,
+      : {
+          __APP_VERSION__: JSON.stringify(appVersion),
+        },
     plugins: [
       preact({
         reactAliasesEnabled: false,

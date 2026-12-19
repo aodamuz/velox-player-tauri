@@ -1,4 +1,5 @@
 import type { TargetedPointerEvent } from 'preact';
+import { useRef } from 'preact/hooks';
 import { ChevronRightIcon, MusicNoteIcon } from '../Icons';
 import { pure } from '../pure';
 import {
@@ -9,17 +10,19 @@ import {
   VISUALIZER_PALETTE_META,
   VisualizerMode,
 } from '../visualizer/visualizerOptions';
+import { useFloatingSubmenu } from './useFloatingSubmenu';
 
 interface VisualizerSubmenuProps {
   open: boolean;
   mode: VisualizerMode;
   palette: PaletteId;
   sensitivity: SensitivityId;
-  openLeft: boolean;
-  openUpward: boolean;
+  openLeft?: boolean;
+  openUpward?: boolean;
   onPointerEnter: (e: TargetedPointerEvent<HTMLDivElement>) => void;
   onPointerLeave: (e: TargetedPointerEvent<HTMLDivElement>) => void;
   onToggle: () => void;
+  onCloseSubmenu?: () => void;
   onSelectMode: (mode: VisualizerMode) => void;
   onSelectPalette: (palette: PaletteId) => void;
   onSelectSensitivity: (sensitivity: SensitivityId) => void;
@@ -32,15 +35,25 @@ function VisualizerSubmenuInner({
   mode,
   palette,
   sensitivity,
-  openLeft,
-  openUpward,
   onPointerEnter,
   onPointerLeave,
   onToggle,
+  onCloseSubmenu,
   onSelectMode,
   onSelectPalette,
   onSelectSensitivity,
 }: VisualizerSubmenuProps) {
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  const floating = useFloatingSubmenu({
+    open,
+    anchorRef,
+    panelRef,
+    fallbackWidth: 216,
+    fallbackHeight: 384,
+  });
+
   return (
     <div
       className="relative"
@@ -48,6 +61,7 @@ function VisualizerSubmenuInner({
       onPointerLeave={onPointerLeave}
     >
       <button
+        ref={anchorRef}
         type="button"
         role="menuitem"
         aria-haspopup="menu"
@@ -64,15 +78,29 @@ function VisualizerSubmenuInner({
 
       {open && (
         <div
-          className={`absolute ${openUpward ? 'bottom-0' : 'top-0'} ${
-            openLeft ? 'right-[calc(100%-6px)] pr-2' : 'left-[calc(100%-6px)] pl-2'
-          } z-50`}
+          ref={panelRef}
+          role="menu"
+          aria-label="Opciones del visualizador 3D"
+          data-submenu-placement={floating.placement}
+          style={{
+            left: `${floating.left}px`,
+            top: `${floating.top}px`,
+            maxWidth: `${floating.maxWidth}px`,
+            maxHeight: `${Math.min(384, floating.maxHeight)}px`,
+          }}
+          className="fixed z-60 w-54 overflow-y-auto overflow-x-hidden velox-scroll rounded-xl bg-surface border border-border-strong shadow-2xl py-1.5"
         >
-          <div
-            role="menu"
-            aria-label="Opciones del visualizador 3D"
-            className="w-54 max-h-[min(24rem,calc(100vh-16px))] overflow-y-auto velox-scroll rounded-xl bg-surface border border-border-strong shadow-2xl py-1.5"
-          >
+          {floating.placement === 'overlay' && onCloseSubmenu && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={onCloseSubmenu}
+              className="w-full px-3.5 py-2 mb-1 border-b border-border-subtle flex items-center gap-2 text-left text-label font-medium text-sky-300 hover:bg-white/8 hover:text-sky-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
+            >
+              <ChevronRightIcon className="size-3.5 shrink-0 rotate-180" />
+              <span className="min-w-0 truncate">Volver</span>
+            </button>
+          )}
           {/* Shapes / Modes */}
           <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">Forma y escena</div>
           {VISUALIZER_MODES.map((m) => {
@@ -84,10 +112,10 @@ function VisualizerSubmenuInner({
                 role="menuitemradio"
                 aria-checked={active}
                 onClick={() => onSelectMode(m.id)}
-                className="w-full px-3.5 py-1.5 flex items-center justify-between text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
+                className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
               >
-                <span>{m.label}</span>
-                {active && <span className="text-sky-400 font-semibold text-micro">✓</span>}
+                <span className="min-w-0 truncate">{m.label}</span>
+                {active && <span className="text-sky-400 font-semibold text-micro shrink-0">✓</span>}
               </button>
             );
           })}
@@ -105,17 +133,17 @@ function VisualizerSubmenuInner({
                   role="menuitemradio"
                   aria-checked={active}
                   onClick={() => onSelectPalette(pid)}
-                  className="w-full px-3.5 py-1.5 flex items-center justify-between text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
+                  className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2 min-w-0">
                     <span
                       aria-hidden="true"
                       className="size-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: cfg.swatchHex }}
                     />
-                    <span>{cfg.label}</span>
+                    <span className="min-w-0 truncate">{cfg.label}</span>
                   </span>
-                  {active && <span className="text-sky-400 font-semibold text-micro">✓</span>}
+                  {active && <span className="text-sky-400 font-semibold text-micro shrink-0">✓</span>}
                 </button>
               );
             })}
@@ -133,14 +161,13 @@ function VisualizerSubmenuInner({
                   role="menuitemradio"
                   aria-checked={active}
                   onClick={() => onSelectSensitivity(opt.id)}
-                  className="w-full px-3.5 py-1.5 flex items-center justify-between text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
+                  className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
                 >
-                  <span>{opt.label}</span>
-                  {active && <span className="text-sky-400 font-semibold text-micro">✓</span>}
+                  <span className="min-w-0 truncate">{opt.label}</span>
+                  {active && <span className="text-sky-400 font-semibold text-micro shrink-0">✓</span>}
                 </button>
               );
             })}
-          </div>
           </div>
         </div>
       )}

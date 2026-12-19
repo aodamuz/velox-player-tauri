@@ -20,6 +20,7 @@ export interface ContextMenuProps {
   visualizerPalette: PaletteId;
   visualizerSensitivity: SensitivityId;
   visualizerTitleVisible: boolean;
+  keepAwake: boolean;
   onClose: () => void;
   onTogglePlayPause: () => void;
   onOpenFile: () => void;
@@ -35,4 +36,6 @@ export interface ContextMenuProps {
   onSelectVisualizerPalette: (palette: PaletteId) => void;
   onSelectVisualizerSensitivity: (sensitivity: SensitivityId) => void;
   onToggleVisualizerTitle: () => void;
+  onToggleKeepAwake: () => void;
+  onCheckUpdates: () => void;
 }

@@ -137,8 +137,8 @@ function AudioVisualizerInner({
       {/* Persistent Top-Left Track Info (hidden only when intentionally toggled off) */}
       {titleVisible && (
         <header
-          className={`pointer-events-none fixed top-0 left-0 right-0 z-20 pl-5 sm:pl-7 pt-[max(1rem,env(safe-area-inset-top))] pb-3 ${
-            reserveTopRight ? 'pr-36' : 'pr-5 sm:pr-7'
+          className={`pointer-events-none fixed top-0 left-0 right-0 z-20 pl-4 sm:pl-7 pt-[max(1rem,env(safe-area-inset-top))] pb-3 ${
+            reserveTopRight ? 'pr-32 sm:pr-36' : 'pr-4 sm:pr-7'
           }`}
         >
           <div ref={headerTextRef} className="min-w-0 max-w-xl">

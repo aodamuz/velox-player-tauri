@@ -122,9 +122,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Tauri app (Windows x64)
+        id: build
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          pnpm tauri build --target x86_64-pc-windows-msvc
+          $conf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $pubkey = ""
+          if ($conf.plugins -and $conf.plugins.updater -and $conf.plugins.updater.pubkey) {
+            $pubkey = [string]$conf.plugins.updater.pubkey
+          }
+          $hasKey = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)
+          $hasPubkey = -not [string]::IsNullOrWhiteSpace($pubkey)
+          $isPr = "${{ github.event_name }}" -eq "pull_request"
+
+          if (-not $isPr -and $hasKey -and $hasPubkey) {
+            Write-Host "Building signed Tauri updater artifacts..."
+            "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            pnpm tauri build --target x86_64-pc-windows-msvc
+          } else {
+            Write-Host "Signing key or updater pubkey not configured (or PR build); disabling createUpdaterArtifacts for this build."
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            $overridePath = Join-Path $env:RUNNER_TEMP "tauri-no-updater.json"
+            '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Path $overridePath -Encoding utf8
+            pnpm tauri build --target x86_64-pc-windows-msvc -- --config "$overridePath"
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Locate Windows x64 installers
@@ -139,6 +162,12 @@ jobs:
           }
           "exe_path=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "msi_path=$($msi.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $sigPath = "$($exe.FullName).sig"
+          if (Test-Path $sigPath) {
+            "exe_sig_path=$sigPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "exe_sig_path=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
 
       - name: Upload Windows x64 NSIS installer (.exe, unzipped)
         uses: actions/upload-artifact@v7
@@ -150,6 +179,13 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: ${{ steps.locate.outputs.msi_path }}
+          archive: false
+
+      - name: Upload Windows x64 NSIS signature (.exe.sig)
+        if: steps.locate.outputs.exe_sig_path != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.locate.outputs.exe_sig_path }}
           archive: false
 
   package-source:
@@ -181,6 +217,10 @@ jobs:
           ref: ${{ needs.prepare-version.outputs.release_sha }}
           fetch-depth: 0
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
       - name: Download Windows build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -208,6 +248,21 @@ jobs:
           fi
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
 
+      - name: Generate Tauri updater latest.json (when signed)
+        id: updater
+        run: |
+          if ls release-assets/*.exe.sig >/dev/null 2>&1; then
+            node .github/scripts/generate-latest-json.mjs \
+              --assets-dir release-assets \
+              --tag "${{ steps.tag.outputs.tag_name }}" \
+              --repo "${{ github.repository }}" \
+              --notes "Velox Player ${{ steps.tag.outputs.tag_name }}"
+            echo "has_latest_json=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No .exe.sig artifact found; skipping latest.json generation."
+            echo "has_latest_json=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         env:
@@ -221,3 +276,5 @@ jobs:
           files: |
             release-assets/*.exe
             release-assets/*.msi
+            ${{ steps.updater.outputs.has_latest_json == 'true' && 'release-assets/*.exe.sig' || '' }}
+            ${{ steps.updater.outputs.has_latest_json == 'true' && 'release-assets/latest.json' || '' }}

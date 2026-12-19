@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createIdlePlaybackSnapshot,
+  dedupeById,
   formatErrorDetail,
   formatMediaPlaybackError,
   getNextPlaylistIndexOnEnd,
@@ -9,11 +10,15 @@ import {
   isFatalMpvInitError,
   isVideoEngineIndeterminate,
   isVideoEngineInstallBusy,
+  mergePlaylistItems,
   resolveHistoryEntryPath,
+  resolveNextAction,
   resolvePlaybackBackend,
+  resolvePrevAction,
   shouldAllowMpvFallbackOnError,
   shouldAttachHtmlAudioGraph,
   shouldBlockHtmlVideoOnDesktop,
+  shouldMergeOsOpenBurst,
   shouldRevealMpvSurface,
   shouldShowHistoryButton,
   shouldShowVideoEnginePrompt,
@@ -333,3 +338,62 @@ test('video engine install prompt stays visible through extraction, verifying, a
   assert.equal(shouldShowVideoEnginePrompt(false, true, false), false);
   assert.equal(shouldShowVideoEnginePrompt(false, false, true), false);
 });
+
+test('resolvePrevAction restarts single file and wraps cleanly for multi-file playlists', () => {
+  assert.deepEqual(resolvePrevAction(0, 0, false), { kind: 'none' });
+  assert.deepEqual(resolvePrevAction(0, 0, true), { kind: 'none' });
+  assert.deepEqual(resolvePrevAction(0, 1, false), { kind: 'none' });
+  assert.deepEqual(resolvePrevAction(0, 1, true), { kind: 'restart' });
+  assert.deepEqual(resolvePrevAction(0, 3, true), { kind: 'track', index: 2 });
+  assert.deepEqual(resolvePrevAction(1, 3, true), { kind: 'track', index: 0 });
+  assert.deepEqual(resolvePrevAction(2, 3, true), { kind: 'track', index: 1 });
+  assert.deepEqual(resolvePrevAction(99, 3, true), { kind: 'track', index: 2 });
+});
+
+test('resolveNextAction reports single file and wraps cleanly for multi-file playlists', () => {
+  assert.deepEqual(resolveNextAction(0, 0, false), { kind: 'none' });
+  assert.deepEqual(resolveNextAction(0, 1, false), { kind: 'none' });
+  assert.deepEqual(resolveNextAction(0, 1, true), { kind: 'single' });
+  assert.deepEqual(resolveNextAction(0, 3, true), { kind: 'track', index: 1 });
+  assert.deepEqual(resolveNextAction(1, 3, true), { kind: 'track', index: 2 });
+  assert.deepEqual(resolveNextAction(2, 3, true), { kind: 'track', index: 0 });
+  assert.deepEqual(resolveNextAction(-1, 3, true), { kind: 'track', index: 1 });
+});
+
+test('shouldMergeOsOpenBurst merges rapid multi-instance opens and separates later opens', () => {
+  assert.equal(shouldMergeOsOpenBurst(0, 500), false);
+  assert.equal(shouldMergeOsOpenBurst(1000, 1200, 1500), true);
+  assert.equal(shouldMergeOsOpenBurst(1000, 2500, 1500), true);
+  assert.equal(shouldMergeOsOpenBurst(1000, 2501, 1500), false);
+  assert.equal(shouldMergeOsOpenBurst(2000, 1500, 1500), false);
+});
+
+test('dedupeById and mergePlaylistItems preserve unique natural order and active track index', () => {
+  const deduped = dedupeById([
+    { id: 'a', title: 'Track 1.mp3' },
+    { id: 'b', title: 'Track 2.mp3' },
+    { id: 'a', title: 'Track 1.mp3' },
+  ]);
+  assert.deepEqual(
+    deduped.map((d) => d.id),
+    ['a', 'b'],
+  );
+
+  const merged = mergePlaylistItems(
+    [{ id: 'p2', title: 'Track 2.mp3' }],
+    [
+      { id: 'p10', title: 'Track 10.mp3' },
+      { id: 'p1', title: 'Track 1.mp3' },
+      { id: 'p2', title: 'Track 2.mp3' },
+    ],
+    'p2',
+    naturalCompare,
+  );
+  assert.deepEqual(
+    merged.items.map((it) => it.title),
+    ['Track 1.mp3', 'Track 2.mp3', 'Track 10.mp3'],
+  );
+  assert.equal(merged.currentIndex, 1);
+  assert.equal(merged.addedCount, 2);
+});
+

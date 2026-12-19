@@ -9,6 +9,9 @@ mod mpv_player;
 // --- Conversion Engine Module (external FFmpeg, zero bytes bundled) ---
 mod ffmpeg_converter;
 
+// --- Power Management Module (Windows SetThreadExecutionState) ---
+mod keep_awake;
+
 // --- Desktop Shell Integration (Tray & Single Instance) ---
 mod tray;
 
@@ -16,6 +19,7 @@ use ffmpeg_converter::{
     FfmpegState, ffmpeg_cancel, ffmpeg_convert_batch, ffmpeg_ensure_binary, ffmpeg_get_status,
     ffmpeg_is_available, ffmpeg_probe,
 };
+use keep_awake::{KeepAwakeState, set_keep_awake};
 use mpv_installer::{MpvInstallState, mpv_cancel_download, mpv_ensure_binary};
 use mpv_player::{
     MpvState, VELOX_IDLE_BG, mpv_frame_step, mpv_init, mpv_is_available, mpv_load, mpv_play_pause,
@@ -23,7 +27,12 @@ use mpv_player::{
     mpv_stop,
 };
 
-struct PendingFiles(Mutex<Vec<String>>);
+struct PendingFilesInner {
+    files: Vec<String>,
+    frontend_ready: bool,
+}
+
+struct PendingFiles(Mutex<PendingFilesInner>);
 
 fn extract_media_args(args: &[String]) -> Vec<String> {
     args.iter()
@@ -36,7 +45,34 @@ fn extract_media_args(args: &[String]) -> Vec<String> {
 #[tauri::command]
 fn take_pending_files(state: State<'_, PendingFiles>) -> Vec<String> {
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    std::mem::take(&mut *guard)
+    guard.frontend_ready = true;
+    std::mem::take(&mut guard.files)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdaterConfigStatus {
+    configured: bool,
+    current_version: String,
+}
+
+#[tauri::command]
+fn get_updater_config_status(app: tauri::AppHandle) -> UpdaterConfigStatus {
+    let current_version = app.package_info().version.to_string();
+    let configured = serde_json::to_value(&app.config().plugins)
+        .ok()
+        .and_then(|plugins| {
+            plugins
+                .get("updater")
+                .and_then(|u| u.get("pubkey"))
+                .and_then(|v| v.as_str())
+                .map(|k| !k.trim().is_empty())
+        })
+        .unwrap_or(false);
+    UpdaterConfigStatus {
+        configured,
+        current_version,
+    }
 }
 
 pub fn run() {
@@ -45,29 +81,38 @@ pub fn run() {
     let initial_files = extract_media_args(&raw_args);
 
     tauri::Builder::default()
-        .manage(PendingFiles(Mutex::new(initial_files)))
+        .manage(PendingFiles(Mutex::new(PendingFilesInner {
+            files: initial_files,
+            frontend_ready: false,
+        })))
         .manage(MpvState::new())
         .manage(MpvInstallState::new())
         .manage(FfmpegState::new())
+        .manage(KeepAwakeState::new())
         // On Windows, single-instance must be registered before all other plugins.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let files = extract_media_args(&argv);
             if !files.is_empty() {
                 if let Some(pending) = app.try_state::<PendingFiles>()
                     && let Ok(mut guard) = pending.0.lock()
+                    && !guard.frontend_ready
                 {
-                    guard.extend(files.clone());
+                    guard.files.extend(files.clone());
                 }
                 let _ = app.emit("velox://open-files", files);
             }
             tray::show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
         ))
         .setup(move |app| {
+            #[cfg(desktop)]
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
             tray::setup_tray(app.handle())?;
             if let Some(win) = app.get_webview_window("main") {
                 if let Err(e) = win.set_background_color(Some(VELOX_IDLE_BG)) {
@@ -98,6 +143,9 @@ pub fn run() {
                                 );
                             }
                         }
+                        if let Some(keep_awake) = window.app_handle().try_state::<KeepAwakeState>() {
+                            keep_awake.set_enabled(false);
+                        }
                         let _ = window.app_handle().emit("velox://reset-player", ());
                         let _ = window.hide();
                     }
@@ -119,6 +167,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             take_pending_files,
+            get_updater_config_status,
             // Video engine (native libmpv 4K60)
             mpv_is_available,
             mpv_ensure_binary,
@@ -141,6 +190,8 @@ pub fn run() {
             ffmpeg_probe,
             ffmpeg_convert_batch,
             ffmpeg_cancel,
+            // Power management (keep system & display awake)
+            set_keep_awake,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

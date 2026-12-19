@@ -661,6 +661,7 @@ impl MpvState {
                 let _ = init.set_option_str("video-sync", "audio");
                 let _ = init.set_option_str("framedrop", "vo");
                 init.set_option_str("keep-open", "yes")?;
+                let _ = init.set_option_str("stop-screensaver", "yes");
                 // `osc` is only registered when libmpv is built with Lua support.
                 let _ = init.set_option_str("osc", "no");
                 init.set_option_str("osd-level", "0")?;
@@ -1029,14 +1030,24 @@ pub fn mpv_play_pause(play: Option<bool>, state: State<'_, MpvState>) -> Result<
     let mpv = ctrl.mpv.lock().map_err(|e| e.to_string())?;
     match play {
         Some(p) => {
+            if p && mpv.get_property_bool("eof-reached").unwrap_or(false) {
+                let _ = mpv.command("seek", &["0", "absolute"]);
+            }
             mpv.set_property_bool("pause", !p)?;
             ctrl.wake.request_poll(Some(p));
             Ok(())
         }
         None => {
-            mpv.command("cycle", &["pause"])?;
             let paused = mpv.get_property_bool("pause").unwrap_or(true);
-            ctrl.wake.request_poll(Some(!paused));
+            let eof = mpv.get_property_bool("eof-reached").unwrap_or(false);
+            if eof {
+                let _ = mpv.command("seek", &["0", "absolute"]);
+                mpv.set_property_bool("pause", false)?;
+                ctrl.wake.request_poll(Some(true));
+                return Ok(());
+            }
+            mpv.command("cycle", &["pause"])?;
+            ctrl.wake.request_poll(Some(paused));
             Ok(())
         }
     }

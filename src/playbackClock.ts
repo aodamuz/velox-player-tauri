@@ -106,3 +106,18 @@ export function usePlaybackSeconds(clock: PlaybackClock): PlaybackClockSnapshot 
   return snapshot;
 }
 
+export function useIsLongDuration(clock: PlaybackClock): boolean {
+  const [isLong, setIsLong] = useState<boolean>(() => clock.getDuration() >= 3600);
+
+  useEffect(() => {
+    const sync = () => {
+      const next = clock.getDuration() >= 3600;
+      setIsLong((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    return clock.subscribe(sync);
+  }, [clock]);
+
+  return isLong;
+}
+

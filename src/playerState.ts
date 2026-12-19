@@ -250,6 +250,104 @@ export function getNextPlaylistIndexOnEnd(
   return (currentIndex + 1) % playlistLength;
 }
 
+export type PrevTrackResolution =
+  | { kind: 'none' }
+  | { kind: 'restart' }
+  | { kind: 'track'; index: number };
+
+export function resolvePrevAction(
+  currentIndex: number,
+  playlistLength: number,
+  hasSource: boolean,
+): PrevTrackResolution {
+  if (!hasSource || playlistLength <= 0) {
+    return { kind: 'none' };
+  }
+  if (playlistLength === 1) {
+    return { kind: 'restart' };
+  }
+  const safeIndex =
+    currentIndex >= 0 && currentIndex < playlistLength ? currentIndex : 0;
+  return {
+    kind: 'track',
+    index: safeIndex === 0 ? playlistLength - 1 : safeIndex - 1,
+  };
+}
+
+export type NextTrackResolution =
+  | { kind: 'none' }
+  | { kind: 'single' }
+  | { kind: 'track'; index: number };
+
+export function resolveNextAction(
+  currentIndex: number,
+  playlistLength: number,
+  hasSource: boolean,
+): NextTrackResolution {
+  if (!hasSource || playlistLength <= 0) {
+    return { kind: 'none' };
+  }
+  if (playlistLength === 1) {
+    return { kind: 'single' };
+  }
+  const safeIndex =
+    currentIndex >= 0 && currentIndex < playlistLength ? currentIndex : 0;
+  return {
+    kind: 'track',
+    index: (safeIndex + 1) % playlistLength,
+  };
+}
+
+export const OS_OPEN_BURST_WINDOW_MS = 1500;
+
+export function shouldMergeOsOpenBurst(
+  lastOpenAtMs: number,
+  nowMs: number,
+  windowMs: number = OS_OPEN_BURST_WINDOW_MS,
+): boolean {
+  if (lastOpenAtMs <= 0 || !Number.isFinite(lastOpenAtMs) || !Number.isFinite(nowMs)) {
+    return false;
+  }
+  const elapsed = nowMs - lastOpenAtMs;
+  return elapsed >= 0 && elapsed <= windowMs;
+}
+
+export function dedupeById<T extends { id: string }>(items: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const result: T[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
+  }
+  return result;
+}
+
+export function mergePlaylistItems<T extends { id: string; title: string }>(
+  existing: readonly T[],
+  incoming: readonly T[],
+  currentItemId: string | null,
+  compareTitles: (a: string, b: string) => number,
+): { items: T[]; currentIndex: number; addedCount: number } {
+  const existingIds = new Set(existing.map((it) => it.id));
+  let addedCount = 0;
+  const combined = [...existing];
+  for (const item of incoming) {
+    if (existingIds.has(item.id)) continue;
+    existingIds.add(item.id);
+    combined.push(item);
+    addedCount += 1;
+  }
+  combined.sort((a, b) => compareTitles(a.title, b.title));
+  const preservedIdx =
+    currentItemId !== null ? combined.findIndex((it) => it.id === currentItemId) : -1;
+  return {
+    items: combined,
+    currentIndex: preservedIdx >= 0 ? preservedIdx : 0,
+    addedCount,
+  };
+}
+
 export type PointerInputKind = 'mouse' | 'touch' | 'pen';
 
 export interface InputModeSnapshot {

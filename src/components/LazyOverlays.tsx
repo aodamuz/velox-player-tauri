@@ -1,6 +1,7 @@
 import type { ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { ConfirmDialogProps } from './feedback/ConfirmDialog';
+import type { UpdatePanelProps } from './feedback/UpdatePanel';
 import type { ContextMenuProps } from './context-menu/ContextMenu';
 import { pure } from './pure';
 
@@ -93,6 +94,9 @@ const lazyConfirmDialog = createLazyWrapper<ConfirmDialogProps>(() =>
 const lazyVideoEnginePrompt = createLazyWrapper<VideoEnginePromptProps>(() =>
   import('./player/VideoEnginePrompt').then((m) => m.VideoEnginePrompt),
 );
+const lazyUpdatePanel = createLazyWrapper<UpdatePanelProps>(() =>
+  import('./feedback/UpdatePanel').then((m) => m.UpdatePanel),
+);
 
 export const LazyPlayerControlBar = lazyControlBar.Component;
 export const LazyHistoryDrawer = lazyHistoryDrawer.Component;
@@ -101,6 +105,7 @@ export const LazyConversionPanel = lazyConversionPanel.Component;
 export const LazyConversionDialog = lazyConversionDialog.Component;
 export const LazyConfirmDialog = lazyConfirmDialog.Component;
 export const LazyVideoEnginePrompt = lazyVideoEnginePrompt.Component;
+export const LazyUpdatePanel = lazyUpdatePanel.Component;
 
 export function preloadPlayerOverlays(): void {
   lazyControlBar.preload();

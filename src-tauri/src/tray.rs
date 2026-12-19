@@ -1,5 +1,5 @@
 use tauri::{
-    AppHandle, Manager,
+    AppHandle, Emitter, Manager,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -20,6 +20,13 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
 
     let show_item = MenuItem::with_id(app, "show", "Mostrar Velox Player", true, None::<&str>)?;
+    let check_updates_item = MenuItem::with_id(
+        app,
+        "check-updates",
+        "Buscar actualizaciones…",
+        true,
+        None::<&str>,
+    )?;
     let autostart_item = CheckMenuItem::with_id(
         app,
         "autostart",
@@ -31,7 +38,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&show_item, &autostart_item, &sep, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&show_item, &check_updates_item, &autostart_item, &sep, &quit_item],
+    )?;
 
     let autostart_handle = autostart_item.clone();
     let mut builder = TrayIconBuilder::with_id("velox-tray")
@@ -40,6 +50,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
+            "check-updates" => {
+                show_main_window(app);
+                let _ = app.emit("velox://check-updates", ());
+            }
             "autostart" => {
                 let manager = app.autolaunch();
                 let currently_enabled = manager.is_enabled().unwrap_or(false);
