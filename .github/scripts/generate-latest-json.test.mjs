@@ -13,7 +13,7 @@ test('normalizeVersion strips leading v and validates SemVer', () => {
   assert.throws(() => normalizeVersion('not-a-version'));
 });
 
-test('buildDownloadUrl encodes tag and filename with spaces safely', () => {
+test('buildDownloadUrl matches GitHub release asset names with spaces normalized to dots', () => {
   const url = buildDownloadUrl({
     repo: 'aodamuz/velox',
     tag: 'v1.4.0',
@@ -21,7 +21,7 @@ test('buildDownloadUrl encodes tag and filename with spaces safely', () => {
   });
   assert.equal(
     url,
-    'https://github.com/aodamuz/velox/releases/download/v1.4.0/Velox%20Player_1.4.0_x64-setup.exe',
+    'https://github.com/aodamuz/velox/releases/download/v1.4.0/Velox.Player_1.4.0_x64-setup.exe',
   );
 });
 
@@ -41,7 +41,7 @@ test('createLatestJsonManifest builds valid Tauri v2 windows-x86_64 manifest', (
   assert.equal(manifest.notes, 'Actualizaciones automáticas firmadas');
   assert.deepEqual(manifest.platforms['windows-x86_64'], {
     signature: sig,
-    url: 'https://github.com/aodamuz/velox/releases/download/v1.4.0/Velox%20Player_1.4.0_x64-setup.exe',
+    url: 'https://github.com/aodamuz/velox/releases/download/v1.4.0/Velox.Player_1.4.0_x64-setup.exe',
   });
 });
 

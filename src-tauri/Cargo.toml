@@ -1,10 +1,10 @@
 [package]
 name = "velox-player"
-version = "1.5.0"
+version = "1.6.2"
 description = "Ultra-fast minimal audio & video player for Windows"
 authors = ["Velox Player"]
 license = "MIT"
-repository = "https://github.com/aodamuz/velox"
+repository = "https://github.com/aodamuz/velox-player-tauri"
 edition = "2024"
 rust-version = "1.92"
 
