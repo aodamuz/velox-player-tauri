@@ -1,4 +1,6 @@
 import { formatBytes } from '../../converter';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import {
   formatRelativeCheckTime,
   formatVersionLabel,
@@ -22,6 +24,7 @@ function UpdatePanelInner({
   onInstall,
   onDismiss,
 }: UpdatePanelProps) {
+  useLocale();
   const { status } = snapshot;
   const isBusy = status === 'checking' || status === 'downloading' || status === 'installing';
   const isDownloading = status === 'downloading';
@@ -34,23 +37,23 @@ function UpdatePanelInner({
   const title = (() => {
     switch (status) {
       case 'checking':
-        return 'Buscando actualizaciones…';
+        return __('Checking for updates…');
       case 'up-to-date':
-        return 'Velox está actualizado';
+        return __('Velox is up to date');
       case 'available':
-        return nextLabel ? `Nueva versión ${nextLabel}` : 'Actualización disponible';
+        return nextLabel ? __('New version :version', { version: nextLabel }) : __('Update available');
       case 'downloading':
-        return nextLabel ? `Descargando ${nextLabel}` : 'Descargando actualización';
+        return nextLabel ? __('Downloading :version', { version: nextLabel }) : __('Downloading update');
       case 'installing':
-        return 'Instalando actualización…';
+        return __('Installing update…');
       case 'unconfigured':
-        return 'Firma de actualizaciones pendiente';
+        return __('Update signature pending');
       case 'unsupported':
-        return 'Actualizador solo en escritorio';
+        return __('Updater is desktop only');
       case 'error':
-        return 'No se pudo actualizar';
+        return __('Could not update');
       default:
-        return 'Actualizaciones';
+        return __('Updates');
     }
   })();
 
@@ -96,14 +99,14 @@ function UpdatePanelInner({
   const showBytes = isDownloading && snapshot.downloadedBytes > 0;
   const bodyMessage =
     status === 'available'
-      ? snapshot.releaseNotes || 'Hay una nueva versión firmada lista para instalar.'
+      ? snapshot.releaseNotes || __('A new signed version is ready to install.')
       : snapshot.message;
 
   return (
     <section
       role={status === 'error' ? 'alert' : 'status'}
       aria-live={status === 'error' ? 'assertive' : 'polite'}
-      aria-label="Actualizaciones de Velox Player"
+      aria-label={__('Velox Player updates')}
       onContextMenu={(e) => e.stopPropagation()}
       className={`fixed inset-x-4 sm:left-auto sm:right-4 sm:w-88 z-40 rounded-2xl bg-surface/96 border ${accentBorder} shadow-2xl p-4 text-ink-primary transition-all duration-150 ${
         hasBottomBar ? 'bottom-24' : 'bottom-5'
@@ -124,10 +127,10 @@ function UpdatePanelInner({
               {status === 'available' && nextLabel
                 ? `${currentLabel} → ${nextLabel}`
                 : status === 'up-to-date'
-                  ? `Versión actual ${currentLabel}`
+                  ? __('Current version :version', { version: currentLabel })
                   : relativeLastCheck
-                    ? `${currentLabel} · Comprobado ${relativeLastCheck}`
-                    : `Versión actual ${currentLabel}`}
+                    ? __(':version · Checked :time', { version: currentLabel, time: relativeLastCheck })
+                    : __('Current version :version', { version: currentLabel })}
             </p>
           </div>
         </div>
@@ -136,7 +139,7 @@ function UpdatePanelInner({
           <button
             type="button"
             onClick={onDismiss}
-            aria-label="Cerrar panel de actualizaciones"
+            aria-label={__('Close updates panel')}
             className="size-7 rounded-lg flex items-center justify-center text-ink-subtle hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             <CloseIcon className="size-3.5" />
@@ -158,7 +161,7 @@ function UpdatePanelInner({
         <div className="mt-3 space-y-2 rounded-xl border border-border-subtle bg-panel p-3">
           <div className="flex items-center justify-between gap-2 text-micro">
             <span className="text-ink-primary font-medium truncate">
-              {snapshot.message || 'Descargando…'}
+              {snapshot.message || __('Downloading…')}
             </span>
             <span className="font-mono text-sky-300 tabular-nums shrink-0">
               {isIndeterminate && status !== 'installing' ? '…' : `${pct}%`}
@@ -166,7 +169,7 @@ function UpdatePanelInner({
           </div>
           <div
             role="progressbar"
-            aria-label="Progreso de descarga de actualización"
+            aria-label={__('Update download progress')}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={pct}
@@ -197,7 +200,7 @@ function UpdatePanelInner({
                 onClick={onDismiss}
                 className="min-h-8.5 px-3 py-1.5 rounded-lg text-caption font-medium text-ink-btn hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
-                Más tarde
+                {__('Later')}
               </button>
               <button
                 type="button"
@@ -205,7 +208,7 @@ function UpdatePanelInner({
                 className="inline-flex items-center gap-1.5 min-h-8.5 px-3.5 py-1.5 rounded-lg bg-white text-zinc-950 text-caption font-semibold hover:bg-sky-300 transition-colors whitespace-nowrap cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
                 <DownloadIcon className="size-3.5" />
-                <span>Actualizar y reiniciar</span>
+                <span>{__('Update and restart')}</span>
               </button>
             </>
           ) : (
@@ -217,7 +220,7 @@ function UpdatePanelInner({
                   className="inline-flex items-center gap-1.5 min-h-8.5 px-3 py-1.5 rounded-lg border border-border-strong bg-white/[0.05] text-caption font-medium text-ink-primary hover:bg-white/[0.11] hover:text-white transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 >
                   <RefreshIcon className="size-3.5" />
-                  <span>{status === 'error' ? 'Reintentar' : 'Buscar de nuevo'}</span>
+                  <span>{status === 'error' ? __('Retry') : __('Check again')}</span>
                 </button>
               )}
               <button
@@ -225,7 +228,7 @@ function UpdatePanelInner({
                 onClick={onDismiss}
                 className="min-h-8.5 px-3 py-1.5 rounded-lg text-caption font-medium text-ink-btn hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
-                Cerrar
+                {__('Close')}
               </button>
             </>
           )}

@@ -13,6 +13,7 @@ import {
   MediaProbeInfo,
   parseFfmpegProbeStderr,
 } from './converter';
+import { __ } from './localization';
 import { resolveHistoryEntryPath } from './playerState';
 import { getExtension } from './playlist';
 
@@ -249,7 +250,7 @@ async function ensureWasmFfmpeg(): Promise<FFmpeg> {
 
     throw lastError instanceof Error
       ? lastError
-      : new Error('No se pudo cargar FFmpeg WebAssembly desde CDN.');
+      : new Error(__('Could not load FFmpeg WebAssembly from CDN.'));
   })();
 
   try {
@@ -357,8 +358,8 @@ export function startConversionBatch(
         fileName: '',
         targetFormat,
         progress: 0,
-        message: 'No hay archivos para convertir.',
-        failed: ['Sin archivos'],
+        message: __('No files to convert.'),
+        failed: [__('No files')],
         warnings: [],
         completed: 0,
       });
@@ -379,7 +380,7 @@ export function startConversionBatch(
           fileName: items[0].title,
           targetFormat,
           progress: 0,
-          message: 'Buscando FFmpeg en el sistema...',
+          message: __('Looking for FFmpeg on the system...'),
           failed: [],
           warnings: [],
           completed: 0,
@@ -398,8 +399,9 @@ export function startConversionBatch(
               fileName: items[0].title,
               targetFormat,
               progress: 0,
-              message:
-                'FFmpeg no está instalado. Elige descargar la versión precompilada mínima o la versión completa.',
+              message: __(
+                'FFmpeg is not installed. Choose to download the minimal prebuilt or full build.',
+              ),
               failed: [],
               warnings: [],
               completed: 0,
@@ -408,7 +410,7 @@ export function startConversionBatch(
           }
 
           const variantLabel =
-            ffmpegVariant === 'full' ? 'FFmpeg completo' : 'FFmpeg precompilado (mínimo)';
+            ffmpegVariant === 'full' ? __('Full FFmpeg') : __('FFmpeg prebuilt (minimal)');
           const { listen } = await import('@tauri-apps/api/event');
           const unlistenDl = await listen<NativeFfmpegDownloadPayload>(
             'velox://ffmpeg-download-progress',
@@ -425,7 +427,7 @@ export function startConversionBatch(
                 progress: p.progress,
                 downloadedBytes: p.downloadedBytes,
                 totalBytes: p.totalBytes,
-                message: p.message || `Descargando ${variantLabel}...`,
+                message: p.message || __('Downloading :variant...', { variant: variantLabel }),
                 failed: [],
                 warnings: [],
                 completed: 0,
@@ -473,7 +475,7 @@ export function startConversionBatch(
           const pickedDir = await openDialog({
             directory: true,
             multiple: false,
-            title: 'Seleccionar carpeta de destino',
+            title: __('Select output folder'),
           });
 
           if (!pickedDir || typeof pickedDir !== 'string') {
@@ -485,7 +487,7 @@ export function startConversionBatch(
               fileName: items[0].title,
               targetFormat,
               progress: 0,
-              message: 'Conversión cancelada.',
+              message: __('Conversion cancelled.'),
               failed: [],
               warnings: [],
               completed: 0,
@@ -514,8 +516,12 @@ export function startConversionBatch(
             if (targetFormat === 'wav' && probe?.hasCoverArt) {
               jobWarnings.push(
                 options.extractCoverOnWav
-                  ? `${item.title}: WAV no admite carátulas embebidas; se guardará aparte.`
-                  : `${item.title}: WAV no admite carátulas embebidas (solo metadatos de texto).`,
+                  ? __(':title: WAV does not support embedded cover art; it will be saved separately.', {
+                      title: item.title,
+                    })
+                  : __(':title: WAV does not support embedded cover art (text metadata only).', {
+                      title: item.title,
+                    }),
               );
             }
 
@@ -608,7 +614,7 @@ export function startConversionBatch(
                 targetFormat,
                 progress: 0,
                 outputDir: pickedDir,
-                message: 'Conversión cancelada.',
+                message: __('Conversion cancelled.'),
                 failed: result.failed,
                 warnings: allWarnings,
                 completed: result.completed,
@@ -640,10 +646,13 @@ export function startConversionBatch(
                 outputDir: pickedDir,
                 message:
                   result.failed.length > 0
-                    ? `${result.completed} convertidos, ${result.failed.length} con error`
+                    ? __(':completed converted, :failed failed', {
+                        completed: result.completed,
+                        failed: result.failed.length,
+                      })
                     : result.completed === 1
-                      ? 'Archivo guardado correctamente'
-                      : `${result.completed} archivos guardados`,
+                      ? __('File saved successfully')
+                      : __(':count files saved', { count: result.completed }),
                 failed: result.failed,
                 warnings: allWarnings,
                 completed: result.completed,
@@ -682,7 +691,7 @@ export function startConversionBatch(
       fileName: items[0].title,
       targetFormat,
       progress: 0,
-      message: 'Cargando motor FFmpeg bajo demanda...',
+      message: __('Loading FFmpeg engine on demand...'),
       failed: [],
       warnings: [...fallbackWarnings],
       completed: 0,
@@ -701,8 +710,10 @@ export function startConversionBatch(
         fileName: items[0].title,
         targetFormat,
         progress: 0,
-        message: `No se pudo iniciar FFmpeg: ${err instanceof Error ? err.message : String(err)}`,
-        failed: ['Error de inicialización'],
+        message: __('Could not start FFmpeg: :error', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        failed: [__('Initialization error')],
         warnings: [...fallbackWarnings],
         completed: 0,
       });
@@ -728,7 +739,7 @@ export function startConversionBatch(
           fileName: items[i].title,
           targetFormat,
           progress: 0,
-          message: 'Conversión cancelada.',
+          message: __('Conversion cancelled.'),
           failed,
           warnings: [...warnings],
           completed,
@@ -739,7 +750,7 @@ export function startConversionBatch(
       const item = items[i];
       const sourceInput = item.file ?? item.url;
       if (!sourceInput) {
-        failed.push(`${item.title}: archivo no disponible en esta sesión`);
+        failed.push(__(':title: file not available in this session', { title: item.title }));
         continue;
       }
 
@@ -810,8 +821,12 @@ export function startConversionBatch(
         if (targetFormat === 'wav' && probe?.hasCoverArt) {
           warnings.push(
             options.extractCoverOnWav
-              ? `${item.title}: WAV no admite carátulas embebidas; se descargará aparte.`
-              : `${item.title}: WAV no admite carátulas embebidas (solo metadatos de texto).`,
+              ? __(':title: WAV does not support embedded cover art; it will be downloaded separately.', {
+                  title: item.title,
+                })
+              : __(':title: WAV does not support embedded cover art (text metadata only).', {
+                  title: item.title,
+                }),
           );
         }
 
@@ -827,7 +842,7 @@ export function startConversionBatch(
         const exitCode = await ffmpeg.exec(args);
         if (cancelled) break;
         if (exitCode !== 0) {
-          throw new Error(`FFmpeg finalizó con código ${exitCode}`);
+          throw new Error(__('FFmpeg exited with code :code', { code: exitCode }));
         }
         const outData = await ffmpeg.readFile(outMemName);
         if (outData instanceof Uint8Array) {
@@ -860,7 +875,7 @@ export function startConversionBatch(
               triggerBrowserDownload(coverBytes, coverFilename, coverMime);
             }
           } else {
-            warnings.push(`${item.title}: no se pudo extraer la carátula aparte.`);
+            warnings.push(__(':title: could not extract cover art separately.', { title: item.title }));
           }
         }
 
@@ -875,7 +890,7 @@ export function startConversionBatch(
             fileName: item.title,
             targetFormat,
             progress: 0,
-            message: 'Conversión cancelada.',
+            message: __('Conversion cancelled.'),
             failed,
             warnings: [...warnings],
             completed,
@@ -909,7 +924,7 @@ export function startConversionBatch(
         fileName: '',
         targetFormat,
         progress: 0,
-        message: 'Conversión cancelada.',
+        message: __('Conversion cancelled.'),
         failed,
         warnings: [...warnings],
         completed,
@@ -944,10 +959,10 @@ export function startConversionBatch(
       progress: 1,
       message:
         failed.length > 0
-          ? `${completed} convertidos, ${failed.length} con error`
+          ? __(':completed converted, :failed failed', { completed, failed: failed.length })
           : completed === 1
-            ? 'Conversión completada'
-            : `${completed} archivos convertidos`,
+            ? __('Conversion complete')
+            : __(':count files converted', { count: completed }),
       failed,
       warnings: [...warnings],
       completed,

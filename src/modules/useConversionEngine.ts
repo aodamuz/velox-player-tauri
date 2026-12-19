@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'preact/hooks';
+import { useSignal, type ReadonlySignal } from '@preact/signals';
+import { useCallback, useRef } from 'preact/hooks';
 import { isTauri } from '@tauri-apps/api/core';
 import type {
   ConversionFormatId,
@@ -11,6 +12,7 @@ import type {
   ConversionSourceItem,
   FfmpegDownloadVariant,
 } from '../ffmpegRunner';
+import { __ } from '../localization';
 import { openNativeAnyFileDialog, resolveWebMediaUrl } from '../mediaEngine';
 import { resolveHistoryEntryPath } from '../playerState';
 import {
@@ -19,6 +21,7 @@ import {
   isAudioFile,
   type MediaItem,
 } from '../playlist';
+import { conversionDialogOpenSignal } from '../state/appSignals';
 
 export interface ConversionDialogState {
   open: boolean;
@@ -27,7 +30,7 @@ export interface ConversionDialogState {
 }
 
 export interface UseConversionEngineParams {
-  currentItem: MediaItem | null;
+  currentItem: ReadonlySignal<MediaItem | null>;
   sessionFilesRef: { current: Map<string, MediaItem> };
   convertFileInputRef: { current: HTMLInputElement | null };
   onShowOsd: (text: string) => void;
@@ -37,6 +40,7 @@ export interface UseConversionEngineParams {
 /**
  * Independent Format Conversion Engine (MP3, WAV, MP4 via external FFmpeg).
  * Zero FFmpeg bytes are bundled; prompts for system / minimal / full variants when missing.
+ * State is stored in signals so dialog updates and FFmpeg progress ticks never re-render App.
  */
 export function useConversionEngine({
   currentItem,
@@ -45,29 +49,38 @@ export function useConversionEngine({
   onShowOsd,
   onReportError,
 }: UseConversionEngineParams) {
-  const [conversionState, setConversionState] = useState<ConversionProgressState | null>(null);
-  const conversionStateRef = useRef<ConversionProgressState | null>(null);
-  conversionStateRef.current = conversionState;
+  const conversionState = useSignal<ConversionProgressState | null>(null);
   const conversionCtrlRef = useRef<ConversionController | null>(null);
-  const [conversionDialog, setConversionDialog] = useState<ConversionDialogState>({
+  const conversionDialog = useSignal<ConversionDialogState>({
     open: false,
     format: 'mp3',
     sources: [],
   });
-  const dialogOpenRef = useRef(false);
-  dialogOpenRef.current = conversionDialog.open;
+
+  const updateDialog = useCallback(
+    (next: ConversionDialogState | ((prev: ConversionDialogState) => ConversionDialogState)) => {
+      const resolved =
+        typeof next === 'function' ? next(conversionDialog.peek()) : next;
+      conversionDialog.value = resolved;
+      if (conversionDialogOpenSignal.peek() !== resolved.open) {
+        conversionDialogOpenSignal.value = resolved.open;
+      }
+    },
+    [conversionDialog],
+  );
 
   const resolveSourceItems = useCallback(
-    (items: ConvertSourceRef[]): ConversionSourceItem[] =>
-      items.map((item) => {
-        if (currentItem && currentItem.id === item.id) {
+    (items: ConvertSourceRef[]): ConversionSourceItem[] => {
+      const activeItem = currentItem.peek();
+      return items.map((item) => {
+        if (activeItem && activeItem.id === item.id) {
           return {
-            id: currentItem.id,
-            title: currentItem.title,
-            isAudio: currentItem.isAudio,
-            file: currentItem.file,
-            path: currentItem.path,
-            url: currentItem.url,
+            id: activeItem.id,
+            title: activeItem.title,
+            isAudio: activeItem.isAudio,
+            file: activeItem.file,
+            path: activeItem.path,
+            url: activeItem.url,
           };
         }
         const cached = sessionFilesRef.current.get(item.id);
@@ -87,58 +100,63 @@ export function useConversionEngine({
           isAudio: item.isAudio,
           path: resolveHistoryEntryPath(item.id) ?? undefined,
         };
-      }),
+      });
+    },
     [currentItem, sessionFilesRef],
   );
 
   const openDialog = useCallback(
     (items: ConvertSourceRef[], format: ConversionFormatId) => {
-      setConversionDialog({
+      updateDialog({
         open: true,
         format,
         sources: resolveSourceItems(items),
       });
     },
-    [resolveSourceItems],
+    [resolveSourceItems, updateDialog],
   );
 
   const openEmptyAndPick = useCallback(() => {
-    setConversionDialog({ open: true, format: 'mp3', sources: [] });
-  }, []);
+    updateDialog({ open: true, format: 'mp3', sources: [] });
+  }, [updateDialog]);
 
   const openFromUi = useCallback(() => {
-    if (currentItem) {
-      openDialog([currentItem], currentItem.isAudio ? 'mp3' : 'mp4');
+    const activeItem = currentItem.peek();
+    if (activeItem) {
+      openDialog([activeItem], activeItem.isAudio ? 'mp3' : 'mp4');
     } else {
-      setConversionDialog((prev) => ({
+      updateDialog((prev) => ({
         open: true,
         format: prev.format,
         sources: prev.sources,
       }));
     }
-  }, [currentItem, openDialog]);
+  }, [currentItem, openDialog, updateDialog]);
 
-  const addFilesFromList = useCallback((fileList: FileList | File[]) => {
-    const incoming = Array.from(fileList);
-    if (incoming.length === 0) return;
-    const mapped: ConversionSourceItem[] = incoming.map((file) => ({
-      id: `conv::${buildMediaId(file)}`,
-      title: file.name,
-      isAudio: isAudioFile(file),
-      file,
-    }));
-    setConversionDialog((prev) => {
-      const seen = new Set(prev.sources.map((s) => s.id));
-      const merged = [...prev.sources];
-      for (const item of mapped) {
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          merged.push(item);
+  const addFilesFromList = useCallback(
+    (fileList: FileList | File[]) => {
+      const incoming = Array.from(fileList);
+      if (incoming.length === 0) return;
+      const mapped: ConversionSourceItem[] = incoming.map((file) => ({
+        id: `conv::${buildMediaId(file)}`,
+        title: file.name,
+        isAudio: isAudioFile(file),
+        file,
+      }));
+      updateDialog((prev) => {
+        const seen = new Set(prev.sources.map((s) => s.id));
+        const merged = [...prev.sources];
+        for (const item of mapped) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
         }
-      }
-      return { ...prev, open: true, sources: merged };
-    });
-  }, []);
+        return { ...prev, open: true, sources: merged };
+      });
+    },
+    [updateDialog],
+  );
 
   const pickAnyFile = useCallback(async () => {
     if (isTauri()) {
@@ -155,7 +173,7 @@ export function useConversionEngine({
             url: item.url,
           };
         });
-        setConversionDialog((prev) => {
+        updateDialog((prev) => {
           const seen = new Set(prev.sources.map((s) => s.id));
           const merged = [...prev.sources];
           for (const entry of mapped) {
@@ -167,23 +185,26 @@ export function useConversionEngine({
           return { ...prev, open: true, sources: merged };
         });
       } catch (err) {
-        onReportError('No se pudo abrir el selector de archivos', err);
+        onReportError(__('Could not open file picker'), err);
       }
       return;
     }
     convertFileInputRef.current?.click();
-  }, [convertFileInputRef, onReportError]);
+  }, [convertFileInputRef, onReportError, updateDialog]);
 
-  const removeSource = useCallback((id: string) => {
-    setConversionDialog((prev) => ({
-      ...prev,
-      sources: prev.sources.filter((s) => s.id !== id),
-    }));
-  }, []);
+  const removeSource = useCallback(
+    (id: string) => {
+      updateDialog((prev) => ({
+        ...prev,
+        sources: prev.sources.filter((s) => s.id !== id),
+      }));
+    },
+    [updateDialog],
+  );
 
   const closeDialog = useCallback(() => {
-    setConversionDialog((prev) => ({ ...prev, open: false }));
-  }, []);
+    updateDialog((prev) => ({ ...prev, open: false }));
+  }, [updateDialog]);
 
   const startBatch = useCallback(
     (
@@ -192,7 +213,7 @@ export function useConversionEngine({
       options: ConversionOptions,
       ffmpegVariant?: FfmpegDownloadVariant,
     ) => {
-      const activeState = conversionStateRef.current;
+      const activeState = conversionState.peek();
       if (
         activeState &&
         (activeState.status === 'resolving' ||
@@ -200,7 +221,7 @@ export function useConversionEngine({
           activeState.status === 'loading' ||
           activeState.status === 'converting')
       ) {
-        onShowOsd('Ya hay una conversión en curso');
+        onShowOsd(__('A conversion is already in progress'));
         return;
       }
 
@@ -211,22 +232,22 @@ export function useConversionEngine({
             format,
             options,
             (nextState) => {
-              setConversionState(nextState);
+              conversionState.value = nextState;
               if (nextState.status === 'done') {
-                onShowOsd(nextState.message || 'Conversión completada');
+                onShowOsd(nextState.message || __('Conversion complete'));
               } else if (nextState.status === 'error') {
-                onShowOsd('Error en la conversión');
+                onShowOsd(__('Conversion error'));
               }
             },
             ffmpegVariant,
           );
         })
         .catch((err) => {
-          onShowOsd('No se pudo cargar el motor de conversión');
-          onReportError('No se pudo cargar el motor de conversión', err);
+          onShowOsd(__('Could not load conversion engine'));
+          onReportError(__('Could not load conversion engine'), err);
         });
     },
-    [onReportError, onShowOsd],
+    [conversionState, onReportError, onShowOsd],
   );
 
   const cancelBatch = useCallback(() => {
@@ -234,13 +255,12 @@ export function useConversionEngine({
   }, []);
 
   const dismissStatus = useCallback(() => {
-    setConversionState(null);
-  }, []);
+    conversionState.value = null;
+  }, [conversionState]);
 
   return {
     conversionDialog,
     conversionState,
-    dialogOpenRef,
     openDialog,
     openEmptyAndPick,
     openFromUi,

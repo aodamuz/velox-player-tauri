@@ -11,17 +11,16 @@ test('full desktop widths select single-row full layout with fluid volume slider
   assert.equal(layout.mode, 'full');
   assert.equal(layout.rows, 1);
   assert.equal(layout.showVolumeSlider, true);
-  assert.ok(layout.volumeSliderWidth >= 72 && layout.volumeSliderWidth <= 104);
+  assert.ok(layout.volumeSliderWidth >= 80 && layout.volumeSliderWidth <= 112);
 });
 
-test('the critical ~640-720px range never forces an overflowing single-row layout', () => {
-  for (const w of [620, 640, 660, 680, 700, 720, 760]) {
+test('tablet and narrow desktop widths fit cleanly on one row without overflowing', () => {
+  for (const w of [480, 520, 560, 620, 680, 760]) {
     const layout = computeControlBarLayout({ width: w, isLongDuration: false });
     if (layout.rows === 1) {
       const needed = computeSingleRowWidth(
         layout.buttonSize,
         layout.playButtonSize,
-        layout.speedMinWidth,
         layout.compactTime ? 114 : 128,
         layout.showVolumeSlider ? layout.volumeSliderWidth : 0,
         layout.gap,
@@ -30,7 +29,6 @@ test('the critical ~640-720px range never forces an overflowing single-row layou
     } else {
       const row1Needed = computeTwoRowHeaderWidth(
         34,
-        layout.speedMinWidth,
         114,
         layout.showVolumeSlider ? layout.volumeSliderWidth : 0,
         2,
@@ -50,7 +48,6 @@ test('sweeping every width from 260px to 1920px guarantees mathematical non-over
         const needed = computeSingleRowWidth(
           layout.buttonSize,
           layout.playButtonSize,
-          layout.speedMinWidth,
           layout.compactTime ? timeShort : timeFull,
           layout.showVolumeSlider ? layout.volumeSliderWidth : 0,
           layout.gap,
@@ -59,13 +56,13 @@ test('sweeping every width from 260px to 1920px guarantees mathematical non-over
       } else if (layout.mode === 'two-row') {
         const row1Needed = computeTwoRowHeaderWidth(
           34,
-          layout.speedMinWidth,
           timeShort,
           layout.showVolumeSlider ? layout.volumeSliderWidth : 0,
           2,
         );
         assert.ok(row1Needed <= w, `two-row overflow width=${w} long=${isLongDuration}: ${row1Needed} > ${w}`);
-        const row2Needed = layout.buttonSize * 6 + layout.playButtonSize + layout.gap * 5 + 16;
+        // Row 2: Prev, Play, Next (left) + Fullscreen, More (right)
+        const row2Needed = layout.buttonSize * 4 + layout.playButtonSize + layout.gap * 3 + 16;
         assert.ok(row2Needed <= w, `two-row row2 overflow width=${w}: ${row2Needed} > ${w}`);
       } else {
         assert.equal(layout.mode, 'ultra-compact');
@@ -77,13 +74,13 @@ test('sweeping every width from 260px to 1920px guarantees mathematical non-over
 });
 
 test('long HH:MM:SS duration triggers earlier graceful reflow than MM:SS', () => {
-  const shortAtExact = computeControlBarLayout({ width: 700, isLongDuration: false });
-  const longAtExact = computeControlBarLayout({ width: 700, isLongDuration: true });
+  const shortAtExact = computeControlBarLayout({ width: 520, isLongDuration: false });
+  const longAtExact = computeControlBarLayout({ width: 520, isLongDuration: true });
   assert.ok(
     longAtExact.rows >= shortAtExact.rows,
     'long duration should never pick a wider mode than short duration',
   );
-  const fullShort = computeControlBarLayout({ width: 720, isLongDuration: false });
-  const fullLong = computeControlBarLayout({ width: 720, isLongDuration: true });
+  const fullShort = computeControlBarLayout({ width: 560, isLongDuration: false });
+  const fullLong = computeControlBarLayout({ width: 560, isLongDuration: true });
   assert.ok(fullLong.volumeSliderWidth <= fullShort.volumeSliderWidth || fullLong.rows === 2);
 });

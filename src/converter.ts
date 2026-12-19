@@ -1,3 +1,5 @@
+import { __ } from './localization';
+
 export type ConversionFormatId = 'mp3' | 'wav' | 'mp4';
 
 export type MediaKind = 'audio' | 'video';
@@ -77,7 +79,7 @@ export const MP4_RESOLUTION_PRESETS: readonly {
   { id: '1080p', label: 'Full HD (1080p)', height: 1080 },
   { id: '720p', label: 'HD (720p)', height: 720 },
   { id: '480p', label: 'SD (480p)', height: 480 },
-  { id: 'custom', label: 'Personalizada' },
+  { id: 'custom', label: 'Custom' },
 ] as const;
 
 export const DEFAULT_CONVERSION_OPTIONS: ConversionOptions = {
@@ -182,20 +184,20 @@ export function getContextMenuLabels(target: ResolvedContextTarget): ContextMenu
   if ((target.mode === 'current' || target.mode === 'history-item') && target.items[0]) {
     return {
       headerLabel: target.items[0].title,
-      convertLabel: target.mode === 'current' ? 'Convertir actual a' : 'Convertir a',
+      convertLabel: target.mode === 'current' ? __('Convert current to') : __('Convert to'),
     };
   }
 
   if (target.mode === 'selected-history') {
     return {
-      headerLabel: `${count} seleccionados`,
-      convertLabel: `Convertir seleccionados (${count})`,
+      headerLabel: __(':count selected', { count }),
+      convertLabel: __('Convert selected (:count)', { count }),
     };
   }
 
   return {
-    headerLabel: count > 0 ? `Historial completo (${count})` : 'Sin archivo activo',
-    convertLabel: count > 0 ? `Convertir historial (${count})` : 'Convertir archivo',
+    headerLabel: count > 0 ? __('Full history (:count)', { count }) : __('No active file'),
+    convertLabel: count > 0 ? __('Convert history (:count)', { count }) : __('Convert file'),
   };
 }
 
@@ -258,11 +260,11 @@ export function buildOutputFilename(inputName: string, targetFormat: ConversionF
   const slashIdx = Math.max(inputName.lastIndexOf('/'), inputName.lastIndexOf('\\'));
   const baseName = slashIdx >= 0 ? inputName.slice(slashIdx + 1) : inputName;
   const dotIdx = baseName.lastIndexOf('.');
-  const stem = dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName || 'archivo';
+  const stem = dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName || 'file';
   const currentExt = dotIdx > 0 ? baseName.slice(dotIdx + 1).toLowerCase() : '';
 
   if (currentExt === fmt.extension) {
-    return `${stem}_convertido.${fmt.extension}`;
+    return `${stem}_converted.${fmt.extension}`;
   }
   return `${stem}.${fmt.extension}`;
 }
@@ -271,7 +273,7 @@ export function buildCoverFilename(inputName: string, coverCodec?: string): stri
   const slashIdx = Math.max(inputName.lastIndexOf('/'), inputName.lastIndexOf('\\'));
   const baseName = slashIdx >= 0 ? inputName.slice(slashIdx + 1) : inputName;
   const dotIdx = baseName.lastIndexOf('.');
-  const stem = dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName || 'archivo';
+  const stem = dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName || 'file';
   const codec = (coverCodec ?? '').toLowerCase();
   const ext = codec === 'png' ? 'png' : 'jpg';
   return `${stem}_cover.${ext}`;
@@ -412,7 +414,7 @@ export function validateConversionOptions(
       options.mp3BitrateKbps < 32 ||
       options.mp3BitrateKbps > 320
     ) {
-      return 'El bitrate MP3 debe estar entre 32 y 320 kbps.';
+      return __('MP3 bitrate must be between 32 and 320 kbps.');
     }
   }
 
@@ -423,22 +425,22 @@ export function validateConversionOptions(
         options.mp4VideoBitrateKbps < 250 ||
         options.mp4VideoBitrateKbps > 50000
       ) {
-        return 'El bitrate de video MP4 debe estar entre 250 y 50 000 kbps.';
+        return __('MP4 video bitrate must be between 250 and 50,000 kbps.');
       }
     }
     if (options.mp4VideoMode === 'crf') {
       if (!Number.isFinite(options.mp4Crf) || options.mp4Crf < 14 || options.mp4Crf > 40) {
-        return 'El valor CRF debe estar entre 14 y 40.';
+        return __('CRF value must be between 14 and 40.');
       }
     }
     if (options.mp4VideoMode !== 'copy' && options.mp4Resolution === 'custom') {
       const w = options.mp4CustomWidth ?? 0;
       const h = options.mp4CustomHeight ?? 0;
       if (!Number.isInteger(w) || !Number.isInteger(h) || w < 160 || h < 120 || w > 7680 || h > 4320) {
-        return 'La resolución personalizada debe estar entre 160×120 y 7680×4320.';
+        return __('Custom resolution must be between 160×120 and 7680×4320.');
       }
       if (w % 2 !== 0 || h % 2 !== 0) {
-        return 'El ancho y el alto deben ser números pares para codificación H.264.';
+        return __('Width and height must be even numbers for H.264 encoding.');
       }
     }
     if (
@@ -446,7 +448,7 @@ export function validateConversionOptions(
       options.mp4AudioBitrateKbps < 64 ||
       options.mp4AudioBitrateKbps > 512
     ) {
-      return 'El bitrate de audio AAC debe estar entre 64 y 512 kbps.';
+      return __('AAC audio bitrate must be between 64 and 512 kbps.');
     }
   }
 
@@ -787,9 +789,9 @@ export function formatProbeSummary(probe: MediaProbeInfo): string {
     parts.push(`${(probe.sampleRate / 1000).toFixed(probe.sampleRate % 1000 === 0 ? 0 : 1)} kHz`);
   }
   if (probe.channels === 1) {
-    parts.push('Mono');
+    parts.push(__('Mono'));
   } else if (probe.channels === 2) {
-    parts.push('Estéreo');
+    parts.push(__('Stereo'));
   } else if (probe.channels && probe.channels > 2) {
     parts.push(`${probe.channels} ch`);
   }
@@ -797,7 +799,7 @@ export function formatProbeSummary(probe: MediaProbeInfo): string {
     parts.push(`${probe.bitrateKbps} kbps`);
   }
   if (probe.hasCoverArt) {
-    parts.push('Con carátula');
+    parts.push(__('With cover art'));
   }
   return parts.join(' · ');
 }

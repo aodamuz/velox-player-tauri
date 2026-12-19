@@ -1,6 +1,8 @@
+import { effect, type ReadonlySignal } from '@preact/signals';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import type { VideoEngineInstallState } from '../components/player/VideoEnginePrompt';
+import { __ } from '../localization';
 import {
   detectMpvBackend,
   listenMpvDownloadProgress,
@@ -31,11 +33,11 @@ export interface UseVideoEngineParams {
   playbackClockRef: RefObject<PlaybackClock | null>;
   currentItem: MediaItem | null;
   active: boolean;
-  volume: number;
-  muted: boolean;
-  speed: number;
-  looping: boolean;
-  compressorEnabled: boolean;
+  volume: ReadonlySignal<number>;
+  muted: ReadonlySignal<boolean>;
+  speed: ReadonlySignal<number>;
+  looping: ReadonlySignal<boolean>;
+  compressorEnabled: ReadonlySignal<boolean>;
   onPlayingChange: (playing: boolean) => void;
   onEndReached: () => void;
   onShowOsd: (text: string) => void;
@@ -81,22 +83,12 @@ export function useVideoEngine({
   const errorUnlistenRef = useRef<(() => void) | null>(null);
   const listenerPromiseRef = useRef<Promise<void> | null>(null);
   const latestRef = useRef({
-    volume,
-    muted,
-    speed,
-    looping,
-    compressorEnabled,
     onPlayingChange,
     onEndReached,
     onShowOsd,
     onReportError,
   });
   latestRef.current = {
-    volume,
-    muted,
-    speed,
-    looping,
-    compressorEnabled,
     onPlayingChange,
     onEndReached,
     onShowOsd,
@@ -134,14 +126,14 @@ export function useVideoEngine({
     clearInitTimer();
     awaitingInitRef.current = false;
     setInstallState(IDLE_INSTALL_STATE);
-    latestRef.current.onShowOsd('Motor de video 4K60 listo');
+    latestRef.current.onShowOsd(__('4K60 video engine ready'));
   }, [clearInitTimer]);
 
   // Detect whether libmpv-2.dll exists on disk (without loading it into memory)
   useEffect(() => {
     if (!isDesktop) return;
     let disposed = false;
-    void detectMpvBackend((err) => onReportError('Error al detectar libmpv', err)).then((ok) => {
+    void detectMpvBackend((err) => onReportError(__('Error detecting libmpv'), err)).then((ok) => {
       if (disposed) return;
       mpvAvailableRef.current = ok;
       setMpvAvailable(ok);
@@ -163,7 +155,7 @@ export function useVideoEngine({
           downloadedBytes: payload.downloadedBytes,
           totalBytes: payload.totalBytes,
           progress: Math.max(0.93, payload.progress),
-          message: 'Cargando motor de video 4K60 (gpu-next + d3d11va)…',
+          message: __('Loading 4K60 video engine (gpu-next + d3d11va)…'),
         });
         return;
       }
@@ -239,11 +231,11 @@ export function useVideoEngine({
             setInstallState(IDLE_INSTALL_STATE);
           }
           if (payload.source === 'window') {
-            latestRef.current.onReportError('Error de transparencia de ventana', payload.message);
+            latestRef.current.onReportError(__('Window transparency error'), payload.message);
             return;
           }
           latestRef.current.onPlayingChange(false);
-          latestRef.current.onReportError('Error del motor libmpv', payload.message);
+          latestRef.current.onReportError(__('libmpv engine error'), payload.message);
         });
       }
     })().finally(() => {
@@ -253,33 +245,50 @@ export function useVideoEngine({
     return listenerPromiseRef.current;
   }, [clearInitTimer, completePendingInit, markSurfaceReadyIfAllowed, playbackClockRef]);
 
-  // Granular property sync while native video is active
+  // Granular property sync while native video is active (via signal effects: zero App re-render)
   useEffect(() => {
-    if (!active || !sessionActiveRef.current) return;
-    void mpvApi
-      .setVolume(volume, muted)
-      .catch((err) => onReportError('Error al ajustar volumen en libmpv', err));
+    if (!active) return;
+    return effect(() => {
+      const nextVol = volume.value;
+      const nextMuted = muted.value;
+      if (!sessionActiveRef.current) return;
+      void mpvApi
+        .setVolume(nextVol, nextMuted)
+        .catch((err) => onReportError(__('Could not adjust volume in libmpv'), err));
+    });
   }, [active, volume, muted, onReportError]);
 
   useEffect(() => {
-    if (!active || !sessionActiveRef.current) return;
-    void mpvApi
-      .setSpeed(speed)
-      .catch((err) => onReportError('Error al ajustar velocidad en libmpv', err));
+    if (!active) return;
+    return effect(() => {
+      const nextSpeed = speed.value;
+      if (!sessionActiveRef.current) return;
+      void mpvApi
+        .setSpeed(nextSpeed)
+        .catch((err) => onReportError(__('Could not adjust speed in libmpv'), err));
+    });
   }, [active, speed, onReportError]);
 
   useEffect(() => {
-    if (!active || !sessionActiveRef.current) return;
-    void mpvApi
-      .setLoop(looping)
-      .catch((err) => onReportError('Error al configurar repetición en libmpv', err));
+    if (!active) return;
+    return effect(() => {
+      const nextLoop = looping.value;
+      if (!sessionActiveRef.current) return;
+      void mpvApi
+        .setLoop(nextLoop)
+        .catch((err) => onReportError(__('Could not set repeat in libmpv'), err));
+    });
   }, [active, looping, onReportError]);
 
   useEffect(() => {
-    if (!active || !sessionActiveRef.current) return;
-    void mpvApi
-      .setCompressor(compressorEnabled)
-      .catch((err) => onReportError('Error en nivelador de audio (libmpv)', err));
+    if (!active) return;
+    return effect(() => {
+      const nextComp = compressorEnabled.value;
+      if (!sessionActiveRef.current) return;
+      void mpvApi
+        .setCompressor(nextComp)
+        .catch((err) => onReportError(__('Audio leveler error (libmpv)'), err));
+    });
   }, [active, compressorEnabled, onReportError]);
 
   // Load desktop video exclusively in libmpv, or shut down libmpv cleanly when leaving video mode
@@ -290,7 +299,7 @@ export function useVideoEngine({
         sessionActiveRef.current = false;
         void mpvApi
           .stop()
-          .catch((err) => onReportError('Error al detener libmpv', err));
+          .catch((err) => onReportError(__('Could not stop libmpv'), err));
       }
       return;
     }
@@ -308,19 +317,18 @@ export function useVideoEngine({
       if (cancelled) return;
       loadResolvedRef.current = true;
       markSurfaceReadyIfAllowed();
-      const latest = latestRef.current;
       void mpvApi
-        .setVolume(latest.volume, latest.muted)
-        .catch((err) => onReportError('Error al ajustar volumen en libmpv', err));
+        .setVolume(volume.peek(), muted.peek())
+        .catch((err) => onReportError(__('Could not adjust volume in libmpv'), err));
       void mpvApi
-        .setSpeed(latest.speed)
-        .catch((err) => onReportError('Error al ajustar velocidad en libmpv', err));
+        .setSpeed(speed.peek())
+        .catch((err) => onReportError(__('Could not adjust speed in libmpv'), err));
       void mpvApi
-        .setLoop(latest.looping)
-        .catch((err) => onReportError('Error al configurar repetición en libmpv', err));
+        .setLoop(looping.peek())
+        .catch((err) => onReportError(__('Could not set repeat in libmpv'), err));
       void mpvApi
-        .setCompressor(latest.compressorEnabled)
-        .catch((err) => onReportError('Error en nivelador de audio (libmpv)', err));
+        .setCompressor(compressorEnabled.peek())
+        .catch((err) => onReportError(__('Audio leveler error (libmpv)'), err));
 
       if (awaitingInitRef.current) {
         setInstallState((prev) => ({
@@ -328,7 +336,7 @@ export function useVideoEngine({
           downloadedBytes: prev.downloadedBytes,
           totalBytes: prev.totalBytes,
           progress: 0.98,
-          message: 'Preparando primer fotograma…',
+          message: __('Preparing first frame…'),
         }));
         clearInitTimer();
         initFinishTimerRef.current = window.setTimeout(() => {
@@ -351,7 +359,7 @@ export function useVideoEngine({
             downloadedBytes: 0,
             totalBytes: 0,
             progress: 0,
-            message: 'No se encontró libmpv-2.dll. Vuelve a descargar el motor de video.',
+            message: __('libmpv-2.dll not found. Download the video engine again.'),
           });
           mpvAvailableRef.current = false;
           setMpvAvailable(false);
@@ -363,13 +371,13 @@ export function useVideoEngine({
       }
 
       setInstallState(IDLE_INSTALL_STATE);
-      onShowOsd('Error de reproducción');
-      onReportError('Error de reproducción en libmpv', err);
+      onShowOsd(__('Playback error'));
+      onReportError(__('Playback error in libmpv'), err);
     });
 
     function showInitError(err: unknown) {
-      onShowOsd('Error al iniciar libmpv');
-      onReportError('No se pudo inicializar el motor de video 4K60 (libmpv)', err);
+      onShowOsd(__('Could not start libmpv'));
+      onReportError(__('Could not initialize 4K60 video engine (libmpv)'), err);
     }
 
     return () => {
@@ -386,7 +394,7 @@ export function useVideoEngine({
       sessionActiveRef.current = false;
       void mpvApi
         .stop()
-        .catch((err) => onReportError('Error al detener libmpv', err));
+        .catch((err) => onReportError(__('Could not stop libmpv'), err));
     }
   }, [clearInitTimer, onReportError, resetSurfaceReady]);
 
@@ -399,7 +407,7 @@ export function useVideoEngine({
       downloadedBytes: 0,
       totalBytes: 0,
       progress: 0.02,
-      message: 'Buscando última versión de libmpv…',
+      message: __('Looking for latest version of libmpv…'),
     });
     try {
       const ok = await mpvApi.ensureBinary();
@@ -413,7 +421,7 @@ export function useVideoEngine({
           downloadedBytes: prev.downloadedBytes,
           totalBytes: prev.totalBytes,
           progress: Math.max(0.94, prev.progress),
-          message: 'Cargando motor de video 4K60 (gpu-next + d3d11va)…',
+          message: __('Loading 4K60 video engine (gpu-next + d3d11va)…'),
         }));
         mpvAvailableRef.current = true;
         setMpvAvailable(true);
@@ -423,7 +431,8 @@ export function useVideoEngine({
       awaitingInitRef.current = false;
       loadResolvedRef.current = false;
       const detail = formatErrorDetail(err);
-      if (detail.toLowerCase().includes('cancelada')) {
+      const lower = detail.toLowerCase();
+      if (lower.includes('cancelada') || lower.includes('cancelled') || lower.includes('canceled')) {
         setInstallState(IDLE_INSTALL_STATE);
         return;
       }

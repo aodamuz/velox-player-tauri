@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { pure } from '../pure';
 
 export interface ActiveErrorState {
@@ -13,6 +15,7 @@ interface ErrorBannerProps {
 }
 
 function ErrorBannerInner({ error, hasBottomBar, onDismiss }: ErrorBannerProps) {
+  useLocale();
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -65,15 +68,15 @@ function ErrorBannerInner({ error, hasBottomBar, onDismiss }: ErrorBannerProps) 
             onClick={handleCopy}
             className="min-h-8 px-2.5 rounded-lg border border-border-strong bg-panel text-micro font-medium text-ink-btn hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
-            {copied ? 'Copiado' : 'Copiar'}
+            {copied ? __('Copied') : __('Copy')}
           </button>
           <button
             type="button"
             onClick={onDismiss}
-            aria-label="Cerrar error"
+            aria-label={__('Close error')}
             className="min-h-8 px-2.5 rounded-lg border border-border-strong bg-panel text-micro font-medium text-ink-btn hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
-            Cerrar
+            {__('Close')}
           </button>
         </div>
       </div>

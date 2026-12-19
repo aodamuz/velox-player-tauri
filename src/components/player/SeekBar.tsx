@@ -1,6 +1,8 @@
 import type { TargetedKeyboardEvent, TargetedPointerEvent } from 'preact';
 import { useRef } from 'preact/hooks';
 import { PlaybackClock, usePlaybackClock } from '../../playbackClock';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { formatDuration } from '../../shortcuts';
 import { pure } from '../pure';
 
@@ -17,6 +19,7 @@ function SeekBarInner({
   onDragChange,
   onSeekRatio,
 }: SeekBarProps) {
+  useLocale();
   const { currentTime, duration } = usePlaybackClock(clock);
   const barRef = useRef<HTMLDivElement | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
@@ -115,11 +118,14 @@ function SeekBarInner({
       ref={barRef}
       role="slider"
       tabIndex={0}
-      aria-label="Posición de reproducción"
+      aria-label={__('Playback position')}
       aria-valuemin={0}
       aria-valuemax={Math.max(0, Math.round(duration))}
       aria-valuenow={Math.max(0, Math.round(currentTime))}
-      aria-valuetext={`${formatDuration(currentTime)} de ${formatDuration(duration)}`}
+      aria-valuetext={__(':current of :total', {
+        current: formatDuration(currentTime),
+        total: formatDuration(duration),
+      })}
       onPointerEnter={measureBar}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}

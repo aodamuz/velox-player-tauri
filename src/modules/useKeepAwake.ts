@@ -1,3 +1,4 @@
+import { effect, type ReadonlySignal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import {
   createWakeLockController,
@@ -10,9 +11,9 @@ import {
 import { setNativeKeepAwake } from '../mediaEngine';
 
 interface UseKeepAwakeOptions {
-  enabled: boolean;
-  hasSource: boolean;
-  isPlaying: boolean;
+  enabled: ReadonlySignal<boolean>;
+  hasSource: ReadonlySignal<boolean>;
+  isPlaying: ReadonlySignal<boolean>;
   isDesktop: boolean;
 }
 
@@ -66,26 +67,31 @@ export function useKeepAwake({
     };
   }, [isDesktop]);
 
-  // Synchronize web and native wake lock state whenever playback or setting changes.
+  // Synchronize web and native wake lock state via signal effect (zero App re-render).
   useEffect(() => {
-    const holdNative = shouldHoldNativeKeepAwake(enabled, hasSource, isPlaying);
-    const isVisible =
-      typeof document === 'undefined' || document.visibilityState === 'visible';
-    const holdWeb = shouldHoldWebWakeLock({
-      enabled,
-      hasSource,
-      isPlaying,
-      isDocumentVisible: isVisible,
+    return effect(() => {
+      const nextEnabled = enabled.value;
+      const nextHasSource = hasSource.value;
+      const nextIsPlaying = isPlaying.value;
+      const holdNative = shouldHoldNativeKeepAwake(nextEnabled, nextHasSource, nextIsPlaying);
+      const isVisible =
+        typeof document === 'undefined' || document.visibilityState === 'visible';
+      const holdWeb = shouldHoldWebWakeLock({
+        enabled: nextEnabled,
+        hasSource: nextHasSource,
+        isPlaying: nextIsPlaying,
+        isDocumentVisible: isVisible,
+      });
+      desiredWebRef.current = nextEnabled && nextHasSource && nextIsPlaying;
+
+      if (controllerRef.current) {
+        void controllerRef.current.setDesired(holdWeb);
+      }
+
+      if (isDesktop && lastNativeStateRef.current !== holdNative) {
+        lastNativeStateRef.current = holdNative;
+        void setNativeKeepAwake(holdNative);
+      }
     });
-    desiredWebRef.current = enabled && hasSource && isPlaying;
-
-    if (controllerRef.current) {
-      void controllerRef.current.setDesired(holdWeb);
-    }
-
-    if (isDesktop && lastNativeStateRef.current !== holdNative) {
-      lastNativeStateRef.current = holdNative;
-      void setNativeKeepAwake(holdNative);
-    }
   }, [enabled, hasSource, isPlaying, isDesktop]);
 }

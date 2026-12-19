@@ -129,6 +129,7 @@ pub fn run() {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
+                        let _ = window.app_handle().emit("velox://window-active", false);
                         if let Some(webview_win) = window.app_handle().get_webview_window("main") {
                             if webview_win.is_fullscreen().unwrap_or(false) {
                                 let _ = webview_win.set_fullscreen(false);
@@ -155,11 +156,20 @@ pub fn run() {
                         }
                     }
                     tauri::WindowEvent::Focused(true) => {
-                        if let Some(webview_win) = window.app_handle().get_webview_window("main")
-                            && let Some(mpv) = window.app_handle().try_state::<MpvState>()
-                        {
-                            mpv.sync_window(&webview_win);
+                        let is_minimized = window.is_minimized().unwrap_or(false);
+                        let is_visible = window.is_visible().unwrap_or(true);
+                        if !is_minimized && is_visible {
+                            if let Some(webview_win) =
+                                window.app_handle().get_webview_window("main")
+                                && let Some(mpv) = window.app_handle().try_state::<MpvState>()
+                            {
+                                mpv.sync_window(&webview_win);
+                            }
+                            let _ = window.app_handle().emit("velox://window-active", true);
                         }
+                    }
+                    tauri::WindowEvent::Focused(false) => {
+                        let _ = window.app_handle().emit("velox://window-active", false);
                     }
                     _ => {}
                 }

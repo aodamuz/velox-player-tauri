@@ -6,6 +6,8 @@ import {
   ConversionFormatOption,
   groupConversionFormats,
 } from '../../converter';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { ChevronRightIcon, ConvertIcon } from '../Icons';
 import { pure } from '../pure';
 import { useFloatingSubmenu } from './useFloatingSubmenu';
@@ -35,6 +37,7 @@ function ConvertSubmenuInner({
   onSelectFormat,
   onPickOtherFile,
 }: ConvertSubmenuProps) {
+  useLocale();
   const formatGroups = useMemo(() => groupConversionFormats(formats), [formats]);
   const isOpen = open;
   const anchorRef = useRef<HTMLButtonElement | null>(null);
@@ -74,7 +77,7 @@ function ConvertSubmenuInner({
         <div
           ref={panelRef}
           role="menu"
-          aria-label="Formatos de conversión"
+          aria-label={__('Conversion formats')}
           data-submenu-placement={floating.placement}
           style={{
             left: `${floating.left}px`,
@@ -92,7 +95,7 @@ function ConvertSubmenuInner({
               className="w-full px-3.5 py-2 mb-1 border-b border-border-subtle flex items-center gap-2 text-left text-label font-medium text-sky-300 hover:bg-white/8 hover:text-sky-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
             >
               <ChevronRightIcon className="size-3.5 shrink-0 rotate-180" />
-              <span className="min-w-0 truncate">Volver</span>
+              <span className="min-w-0 truncate">{__('Back')}</span>
             </button>
           )}
           {formatGroups.map((group, idx) => (
@@ -110,7 +113,7 @@ function ConvertSubmenuInner({
               onClick={onPickOtherFile}
               className="w-full px-3.5 py-1.5 flex items-center justify-between text-left text-label text-sky-300 hover:bg-white/8 hover:text-sky-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
             >
-              <span className="min-w-0 truncate">Elegir otro archivo…</span>
+              <span className="min-w-0 truncate">{__('Choose another file…')}</span>
             </button>
           </div>
         </div>
@@ -130,7 +133,7 @@ interface FormatGroupSectionProps {
 function FormatGroupSection({ group, divided, onSelectFormat }: FormatGroupSectionProps) {
   return (
     <div className={divided ? 'mt-1 pt-1 border-t border-border-subtle' : ''}>
-      <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">{group.title}</div>
+      <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">{__(group.title)}</div>
       {group.formats.map((fmt) => (
         <button
           key={fmt.id}
@@ -139,7 +142,7 @@ function FormatGroupSection({ group, divided, onSelectFormat }: FormatGroupSecti
           onClick={() => onSelectFormat(fmt.id)}
           className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
         >
-          <span className="min-w-0 truncate">Convertir a {fmt.label}</span>
+          <span className="min-w-0 truncate">{__('Convert to :format', { format: fmt.label })}</span>
           <span className="text-tiny text-ink-subtle font-mono shrink-0">.{fmt.extension}</span>
         </button>
       ))}

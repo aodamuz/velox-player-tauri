@@ -73,13 +73,13 @@ test('computeDownloadProgress clamps invalid values to 0..1', () => {
   assert.equal(computeDownloadProgress(250, 200), 1);
 });
 
-test('formatRelativeCheckTime formats concise Spanish intervals', () => {
+test('formatRelativeCheckTime formats concise intervals', () => {
   const now = 1_700_000_000_000;
   assert.equal(formatRelativeCheckTime(null, now), null);
-  assert.equal(formatRelativeCheckTime(now - 20_000, now), 'hace un momento');
-  assert.equal(formatRelativeCheckTime(now - 15 * 60_000, now), 'hace 15 min');
-  assert.equal(formatRelativeCheckTime(now - 3 * 3_600_000, now), 'hace 3 h');
-  assert.equal(formatRelativeCheckTime(now - 2 * 86_400_000, now), 'hace 2 d');
+  assert.equal(formatRelativeCheckTime(now - 20_000, now), 'just now');
+  assert.equal(formatRelativeCheckTime(now - 15 * 60_000, now), '15 min ago');
+  assert.equal(formatRelativeCheckTime(now - 3 * 3_600_000, now), '3 h ago');
+  assert.equal(formatRelativeCheckTime(now - 2 * 86_400_000, now), '2 d ago');
 });
 
 test('formatVersionLabel always outputs single v prefix', () => {
@@ -87,9 +87,9 @@ test('formatVersionLabel always outputs single v prefix', () => {
   assert.equal(formatVersionLabel('v1.3.0'), 'v1.3.0');
 });
 
-test('formatUpdaterError translates common updater failures into Spanish guidance', () => {
+test('formatUpdaterError translates common updater failures into clear guidance', () => {
   assert.match(formatUpdaterError(new Error('HTTP 404 Not Found')), /latest\.json/);
-  assert.match(formatUpdaterError(new Error('Invalid minisign signature')), /firma digital/);
-  assert.match(formatUpdaterError(new Error('request timed out')), /tiempo de espera/);
-  assert.match(formatUpdaterError(new Error('Failed to fetch')), /conexión/);
+  assert.match(formatUpdaterError(new Error('Invalid minisign signature')), /digital signature/);
+  assert.match(formatUpdaterError(new Error('request timed out')), /timed out/);
+  assert.match(formatUpdaterError(new Error('Failed to fetch')), /connection/i);
 });

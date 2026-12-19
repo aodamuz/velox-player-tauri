@@ -1,3 +1,5 @@
+import { __ } from './localization';
+
 export interface PlaybackUiSnapshot {
   playlistLength: number;
   currentIndex: number;
@@ -160,28 +162,28 @@ export function formatMediaPlaybackError(
   isAudio: boolean,
 ): string {
   if (isAudio) {
-    return 'Formato de audio no compatible con el motor web';
+    return __('Audio format not supported by the web engine');
   }
   // HTMLMediaElement MediaError codes: 1=ABORTED, 2=NETWORK, 3=DECODE, 4=SRC_NOT_SUPPORTED
   switch (errorCode) {
     case 2:
-      return 'Error de red al cargar el video';
+      return __('Network error while loading video');
     case 3:
-      return 'Error al decodificar el video';
+      return __('Error decoding video');
     case 4:
-      return 'Formato o códec de video no compatible';
+      return __('Unsupported video format or codec');
     default:
-      return 'Error de reproducción';
+      return __('Playback error');
   }
 }
 
 export function formatErrorDetail(error: unknown): string {
   if (error instanceof Error) {
-    return error.message || error.name || 'Error desconocido';
+    return error.message || error.name || __('Unknown error');
   }
   if (typeof error === 'string') {
     const trimmed = error.trim();
-    return trimmed.length > 0 ? trimmed : 'Error desconocido';
+    return trimmed.length > 0 ? trimmed : __('Unknown error');
   }
   if (error && typeof error === 'object' && 'message' in error) {
     const msg = (error as { message?: unknown }).message;
@@ -198,7 +200,7 @@ export function formatErrorDetail(error: unknown): string {
     // ignore circular references
   }
   const fallback = String(error ?? '').trim();
-  return fallback && fallback !== '[object Object]' ? fallback : 'Error desconocido';
+  return fallback && fallback !== '[object Object]' ? fallback : __('Unknown error');
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -367,3 +369,168 @@ export function shouldShowHistoryButton({
   return lastPointerType === 'touch' || lastPointerType === 'pen';
 }
 
+// =========================================================================
+// Repeat Modes (off / all / one) & Shuffle Helpers
+// =========================================================================
+export type RepeatMode = 'off' | 'all' | 'one';
+
+export function cycleRepeatMode(current: RepeatMode): RepeatMode {
+  switch (current) {
+    case 'off':
+      return 'all';
+    case 'all':
+      return 'one';
+    case 'one':
+      return 'off';
+  }
+}
+
+export function shouldNativeLoopTrack(repeatMode: RepeatMode, playlistLength: number): boolean {
+  return repeatMode === 'one' || (repeatMode === 'all' && playlistLength === 1);
+}
+
+export function pickRandomOtherIndex(
+  currentIndex: number,
+  playlistLength: number,
+  randomFn: () => number = Math.random,
+): number {
+  if (playlistLength <= 1) return 0;
+  const safeCurrent = currentIndex >= 0 && currentIndex < playlistLength ? currentIndex : 0;
+  const raw = Math.floor(Math.max(0, Math.min(0.999999, randomFn())) * (playlistLength - 1));
+  return raw >= safeCurrent ? raw + 1 : raw;
+}
+
+export function resolveNextIndexOnTrackEnd(
+  currentIndex: number,
+  playlistLength: number,
+  repeatMode: RepeatMode,
+  shuffleEnabled: boolean,
+  randomFn: () => number = Math.random,
+): number | null {
+  if (playlistLength <= 0 || repeatMode === 'one') {
+    return null;
+  }
+  if (playlistLength === 1) {
+    // repeatMode === 'all' loops natively via shouldNativeLoopTrack
+    return null;
+  }
+  if (shuffleEnabled) {
+    return pickRandomOtherIndex(currentIndex, playlistLength, randomFn);
+  }
+  const safeCurrent = currentIndex >= 0 && currentIndex < playlistLength ? currentIndex : 0;
+  if (safeCurrent + 1 < playlistLength) {
+    return safeCurrent + 1;
+  }
+  return repeatMode === 'all' ? 0 : null;
+}
+
+export function resolveShuffledTrackStep(
+  currentIndex: number,
+  playlistLength: number,
+  shuffleEnabled: boolean,
+  direction: 'next' | 'prev',
+  randomFn: () => number = Math.random,
+): number | null {
+  if (playlistLength <= 1) return null;
+  if (shuffleEnabled) {
+    return pickRandomOtherIndex(currentIndex, playlistLength, randomFn);
+  }
+  const safeCurrent = currentIndex >= 0 && currentIndex < playlistLength ? currentIndex : 0;
+  if (direction === 'next') {
+    return (safeCurrent + 1) % playlistLength;
+  }
+  return safeCurrent === 0 ? playlistLength - 1 : safeCurrent - 1;
+}
+
+export function removePlaylistItemAt<T>(
+  items: readonly T[],
+  currentIndex: number,
+  removeIndex: number,
+): { items: T[]; currentIndex: number; removedActive: boolean } {
+  if (removeIndex < 0 || removeIndex >= items.length) {
+    return { items: [...items], currentIndex, removedActive: false };
+  }
+  const nextItems = items.filter((_, i) => i !== removeIndex);
+  if (nextItems.length === 0) {
+    return { items: [], currentIndex: 0, removedActive: true };
+  }
+  if (removeIndex < currentIndex) {
+    return { items: nextItems, currentIndex: currentIndex - 1, removedActive: false };
+  }
+  if (removeIndex === currentIndex) {
+    return {
+      items: nextItems,
+      currentIndex: Math.min(currentIndex, nextItems.length - 1),
+      removedActive: true,
+    };
+  }
+  return { items: nextItems, currentIndex, removedActive: false };
+}
+
+// =========================================================================
+// Playback Resume Position Helpers
+// =========================================================================
+export const MIN_RESUME_DURATION_SECS = 30;
+export const MIN_RESUME_TIME_SECS = 5;
+export const MIN_RESUME_REMAINING_SECS = 8;
+export const MAX_RESUME_RATIO = 0.95;
+export const MAX_RESUME_ENTRIES = 50;
+
+export function shouldSaveResumePosition(currentTime: number, duration: number): boolean {
+  if (!Number.isFinite(currentTime) || !Number.isFinite(duration)) return false;
+  if (duration < MIN_RESUME_DURATION_SECS) return false;
+  if (currentTime < MIN_RESUME_TIME_SECS) return false;
+  if (currentTime >= duration - MIN_RESUME_REMAINING_SECS) return false;
+  if (currentTime / duration >= MAX_RESUME_RATIO) return false;
+  return true;
+}
+
+export function resolveResumePosition(
+  savedTime: number | undefined,
+  duration: number,
+): number | null {
+  if (typeof savedTime !== 'number' || !Number.isFinite(savedTime)) return null;
+  if (!shouldSaveResumePosition(savedTime, duration)) return null;
+  return Math.floor(savedTime);
+}
+
+export function updateResumePositions(
+  positions: Record<string, number>,
+  id: string,
+  currentTime: number,
+  duration: number,
+): Record<string, number> {
+  if (!id) return positions;
+  const shouldSave = shouldSaveResumePosition(currentTime, duration);
+  if (!shouldSave) {
+    if (!(id in positions)) return positions;
+    const next = { ...positions };
+    delete next[id];
+    return next;
+  }
+  const rounded = Math.floor(currentTime);
+  if (positions[id] === rounded) return positions;
+  const next: Record<string, number> = {};
+  for (const [k, v] of Object.entries(positions)) {
+    if (k !== id) next[k] = v;
+  }
+  next[id] = rounded;
+  const keys = Object.keys(next);
+  if (keys.length > MAX_RESUME_ENTRIES) {
+    const trimCount = keys.length - MAX_RESUME_ENTRIES;
+    for (let i = 0; i < trimCount; i++) {
+      delete next[keys[i]];
+    }
+  }
+  return next;
+}
+
+export function clearResumePosition(
+  positions: Record<string, number>,
+  id: string,
+): Record<string, number> {
+  if (!(id in positions)) return positions;
+  const next = { ...positions };
+  delete next[id];
+  return next;
+}

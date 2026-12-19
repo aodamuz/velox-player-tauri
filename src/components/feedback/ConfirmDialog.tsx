@@ -1,5 +1,7 @@
 import type { TargetedKeyboardEvent } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { TrashIcon } from '../Icons';
 import { pure } from '../pure';
 
@@ -18,10 +20,12 @@ function ConfirmDialogInner({
   title,
   description,
   confirmLabel,
-  cancelLabel = 'Cancelar',
+  cancelLabel,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  useLocale();
+  const resolvedCancelLabel = cancelLabel ?? __('Cancel');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousActiveRef = useRef<HTMLElement | null>(null);
@@ -117,7 +121,7 @@ function ConfirmDialogInner({
             onClick={onCancel}
             className="min-h-10 px-4 py-2 rounded-xl bg-white/[0.06] border border-border-strong text-label font-medium text-ink-primary hover:bg-white/[0.11] hover:text-white transition-colors duration-75 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
-            {cancelLabel}
+            {resolvedCancelLabel}
           </button>
           <button
             type="button"

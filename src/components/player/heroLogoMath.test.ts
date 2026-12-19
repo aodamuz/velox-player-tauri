@@ -1,12 +1,50 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  clampParallaxOffset,
   computeHeroAssemblyScale,
   computeHeroCameraDistance,
   computeHeroColorMix,
+  computeHeroPhaseName,
   computeOrbitalTickScale,
+  computeTickRevealFactor,
+  HERO_SEQUENCE,
 } from './heroLogoMath.ts';
+
+test('HERO_SEQUENCE enforces >=1s delay and strict sequential ordering', () => {
+  assert.ok(HERO_SEQUENCE.delay >= 1.0, 'initial delay must be at least 1 second');
+  assert.ok(HERO_SEQUENCE.wavesStart >= HERO_SEQUENCE.delay);
+  const waveStableAt = HERO_SEQUENCE.wavesSettleStart + HERO_SEQUENCE.wavesSettleDuration;
+  assert.ok(
+    HERO_SEQUENCE.arcStart >= waveStableAt,
+    `arc (${HERO_SEQUENCE.arcStart}s) must start after waves stabilize (${waveStableAt}s)`,
+  );
+  const arcDoneAt = HERO_SEQUENCE.arcStart + HERO_SEQUENCE.arcDuration;
+  assert.ok(
+    HERO_SEQUENCE.logoStart >= arcDoneAt,
+    `logo (${HERO_SEQUENCE.logoStart}s) must start after arc finishes (${arcDoneAt}s)`,
+  );
+  assert.equal(
+    HERO_SEQUENCE.totalDuration,
+    HERO_SEQUENCE.logoStart + HERO_SEQUENCE.logoDuration,
+  );
+});
+
+test('computeHeroPhaseName reports every sequential stage accurately', () => {
+  assert.equal(computeHeroPhaseName(0), 'delay');
+  assert.equal(computeHeroPhaseName(1.0), 'delay');
+  assert.equal(computeHeroPhaseName(HERO_SEQUENCE.wavesStart + 0.2), 'waves');
+  assert.equal(computeHeroPhaseName(HERO_SEQUENCE.arcStart + 0.2), 'arc');
+  assert.equal(computeHeroPhaseName(HERO_SEQUENCE.logoStart + 0.2), 'logo');
+  assert.equal(computeHeroPhaseName(HERO_SEQUENCE.totalDuration + 1), 'idle');
+});
+
+test('computeTickRevealFactor sequences ticks smoothly around the arc', () => {
+  assert.equal(computeTickRevealFactor(0, 64, 0), 0);
+  assert.equal(computeTickRevealFactor(63, 64, 0), 0);
+  assert.ok(computeTickRevealFactor(0, 64, 0.25) > computeTickRevealFactor(60, 64, 0.25));
+  assert.equal(computeTickRevealFactor(0, 64, 1), 1);
+  assert.equal(computeTickRevealFactor(63, 64, 1), 1);
+});
 
 test('computeHeroCameraDistance pulls back cleanly on portrait viewports', () => {
   const desktop = computeHeroCameraDistance(16 / 9);
@@ -43,11 +81,4 @@ test('computeHeroColorMix smoothly maps left-to-right logo gradient', () => {
   assert.equal(computeHeroColorMix(1), 1);
   assert.equal(computeHeroColorMix(-5), 0);
   assert.equal(computeHeroColorMix(5), 1);
-});
-
-test('clampParallaxOffset sanitizes non-finite values and clamps range', () => {
-  assert.equal(clampParallaxOffset(2.5), 1);
-  assert.equal(clampParallaxOffset(-3), -1);
-  assert.equal(clampParallaxOffset(0.35), 0.35);
-  assert.equal(clampParallaxOffset(Number.NaN), 0);
 });

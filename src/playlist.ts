@@ -1,3 +1,5 @@
+import { __ } from './localization';
+
 const VIDEO_EXTS = new Set([
   'mp4',
   'm4v',
@@ -55,7 +57,7 @@ export function createMediaItemFromPath(path: string, url: string): MediaItem {
     id: `path::${path}`,
     path,
     title,
-    subtitle: parent || 'Archivo local',
+    subtitle: parent || __('Local file'),
     isAudio: isAudioPath(path),
     url,
   };
@@ -92,10 +94,10 @@ export function extractSubtitle(file: File): string {
   if (rel && rel.includes('/')) {
     const parts = rel.split('/');
     if (parts.length >= 2) {
-      return parts[parts.length - 2] || 'Archivo local';
+      return parts[parts.length - 2] || __('Local file');
     }
   }
-  return 'Archivo local';
+  return __('Local file');
 }
 
 /// Natural alphanumeric comparison so `Episode 2.mkv` sorts before `Episode 10.mkv`.

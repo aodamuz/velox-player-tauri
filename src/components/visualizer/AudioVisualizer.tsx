@@ -1,6 +1,8 @@
 import gsap from 'gsap';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { VeloxAudioGraph } from '../../audioCompressor';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { MusicNoteIcon } from '../Icons';
 import { AudioStage3D } from './AudioStage3D';
 import type { PaletteId, SensitivityId, VisualizerMode } from './visualizerOptions';
@@ -33,6 +35,7 @@ function AudioVisualizerInner({
   reserveTopRight = false,
   onClick,
 }: AudioVisualizerProps) {
+  useLocale();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<AudioStage3D | null>(null);
   const headerTextRef = useRef<HTMLDivElement | null>(null);
@@ -109,7 +112,11 @@ function AudioVisualizerInner({
   return (
     <div
       className="relative size-full overflow-hidden bg-canvas select-none"
-      aria-label={isPlaying ? `Visualizador de audio: ${title}` : `Audio en pausa: ${title}`}
+      aria-label={
+        isPlaying
+          ? __('Audio visualizer: :title', { title })
+          : __('Audio paused: :title', { title })
+      }
     >
       {/* Dedicated WebGL Mount Container */}
       <div
@@ -129,7 +136,7 @@ function AudioVisualizerInner({
             {title}
           </h1>
           <p className="mt-2 text-caption text-ink-muted">
-            {subtitle} · {contextLost ? 'Restaurando escena 3D…' : 'Modo de compatibilidad'}
+            {subtitle} · {contextLost ? __('Restoring 3D scene…') : __('Compatibility mode')}
           </p>
         </button>
       )}
@@ -148,13 +155,13 @@ function AudioVisualizerInner({
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro sm:text-caption text-ink-soft tabular-nums">
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-ink-primary">
                 <MusicNoteIcon className="size-3.5 text-sky-400 shrink-0" />
-                <span>{isPlaying ? 'Reproduciendo' : 'En pausa'}</span>
+                <span>{isPlaying ? __('Playing') : __('Paused')}</span>
               </span>
               <span aria-hidden="true">·</span>
               <span className="whitespace-nowrap">{subtitle}</span>
               <span aria-hidden="true">·</span>
               <span className="whitespace-nowrap">
-                {compressorEnabled ? 'Nivelador de volumen' : 'Audio directo'}
+                {compressorEnabled ? __('Volume leveler') : __('Direct audio')}
               </span>
               <span aria-hidden="true" className="hidden sm:inline">
                 ·

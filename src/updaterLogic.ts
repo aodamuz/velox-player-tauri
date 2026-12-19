@@ -1,3 +1,5 @@
+import { __ } from './localization';
+
 export const UPDATER_STORAGE_KEY = 'velox_updater_state_v1';
 export const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 export const DISMISS_SNOOZE_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -118,13 +120,13 @@ export function formatRelativeCheckTime(lastCheckedAt: number | null, nowMs: num
     return null;
   }
   const diffSec = Math.max(0, Math.floor((nowMs - lastCheckedAt) / 1000));
-  if (diffSec < 60) return 'hace un momento';
+  if (diffSec < 60) return __('just now');
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `hace ${diffMin} min`;
+  if (diffMin < 60) return __(':count min ago', { count: diffMin });
   const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `hace ${diffHours} h`;
+  if (diffHours < 24) return __(':count h ago', { count: diffHours });
   const diffDays = Math.floor(diffHours / 24);
-  return `hace ${diffDays} d`;
+  return __(':count d ago', { count: diffDays });
 }
 
 export function formatVersionLabel(version: string): string {
@@ -138,20 +140,20 @@ export function formatUpdaterError(err: unknown): string {
       ? err.message
       : typeof err === 'string'
         ? err
-        : String(err ?? 'Error desconocido');
+        : String(err ?? __('Unknown error'));
   const lower = raw.toLowerCase();
 
   if (lower.includes('404') || lower.includes('not found')) {
-    return 'No se encontró latest.json en GitHub Releases. Asegúrate de que el repositorio sea público y tenga una release firmada.';
+    return __('latest.json was not found on GitHub Releases. Make sure the repository is public and has a signed release.');
   }
   if (lower.includes('signature') || lower.includes('minisign') || lower.includes('verify')) {
-    return 'La firma digital de la actualización no coincide con la clave pública instalada. Descarga la última versión oficial.';
+    return __("The update's digital signature does not match the installed public key. Download the latest official release.");
   }
   if (lower.includes('pubkey') || lower.includes('public key') || lower.includes('base64')) {
-    return 'La clave pública del actualizador no está configurada correctamente en esta compilación.';
+    return __('The updater public key is not properly configured in this build.');
   }
   if (lower.includes('timeout') || lower.includes('timed out')) {
-    return 'La conexión agotó el tiempo de espera al consultar GitHub Releases. Intenta de nuevo en unos segundos.';
+    return __('The connection timed out while checking GitHub Releases. Try again in a few seconds.');
   }
   if (
     lower.includes('network') ||
@@ -160,7 +162,7 @@ export function formatUpdaterError(err: unknown): string {
     lower.includes('offline') ||
     lower.includes('failed to fetch')
   ) {
-    return 'No hay conexión con el servidor de actualizaciones. Verifica tu acceso a internet.';
+    return __('No connection to the update server. Check your internet access.');
   }
   return raw;
 }

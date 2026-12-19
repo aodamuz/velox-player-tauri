@@ -62,26 +62,26 @@ test('groupConversionFormats separates Audio and Video groups', () => {
 test('getContextMenuLabels formats header and convert trigger labels per target mode', () => {
   assert.deepEqual(getContextMenuLabels({ mode: 'current', items: [videoItem] }), {
     headerLabel: 'vid.mkv',
-    convertLabel: 'Convertir actual a',
+    convertLabel: 'Convert current to',
   });
   assert.deepEqual(getContextMenuLabels({ mode: 'history-item', items: [audioItem] }), {
     headerLabel: 'song.wav',
-    convertLabel: 'Convertir a',
+    convertLabel: 'Convert to',
   });
   assert.deepEqual(
     getContextMenuLabels({ mode: 'selected-history', items: [audioItem, audioItem2] }),
     {
-      headerLabel: '2 seleccionados',
-      convertLabel: 'Convertir seleccionados (2)',
+      headerLabel: '2 selected',
+      convertLabel: 'Convert selected (2)',
     },
   );
   assert.deepEqual(getContextMenuLabels({ mode: 'all-history', items: [videoItem] }), {
-    headerLabel: 'Historial completo (1)',
-    convertLabel: 'Convertir historial (1)',
+    headerLabel: 'Full history (1)',
+    convertLabel: 'Convert history (1)',
   });
   assert.deepEqual(getContextMenuLabels({ mode: 'all-history', items: [] }), {
-    headerLabel: 'Sin archivo activo',
-    convertLabel: 'Convertir archivo',
+    headerLabel: 'No active file',
+    convertLabel: 'Convert file',
   });
 });
 
@@ -131,7 +131,7 @@ test('resolveContextTarget resolves history item, current player item, selected,
 test('buildOutputFilename and buildCoverFilename handle extensions safely', () => {
   assert.equal(buildOutputFilename('C:\\Media\\clip.mkv', 'mp4'), 'clip.mp4');
   assert.equal(buildOutputFilename('/home/user/track.ogg', 'mp3'), 'track.mp3');
-  assert.equal(buildOutputFilename('movie.mp4', 'mp4'), 'movie_convertido.mp4');
+  assert.equal(buildOutputFilename('movie.mp4', 'mp4'), 'movie_converted.mp4');
   assert.equal(buildCoverFilename('C:\\Music\\song.flac', 'png'), 'song_cover.png');
   assert.equal(buildCoverFilename('/music/album.mp3', 'mjpeg'), 'album_cover.jpg');
 });
@@ -284,7 +284,7 @@ Input #0, flac, from 'album.flac':
   assert.equal(flacInfo.channels, 2);
   assert.equal(flacInfo.bitrateKbps, 1024);
   assert.ok(Math.abs((flacInfo.durationSecs ?? 0) - 225.67) < 0.01);
-  assert.ok(formatProbeSummary(flacInfo).includes('Con carátula'));
+  assert.ok(formatProbeSummary(flacInfo).includes('With cover art'));
 
   const mkvStderr = `
 Input #0, matroska,webm, from 'clip.mkv':

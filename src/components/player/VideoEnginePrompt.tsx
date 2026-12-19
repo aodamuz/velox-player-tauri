@@ -1,3 +1,5 @@
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import {
   isVideoEngineIndeterminate,
   isVideoEngineInstallBusy,
@@ -33,13 +35,19 @@ function VideoEnginePromptInner({
   onCancelDownload,
   onCloseVideo,
 }: VideoEnginePromptProps) {
+  useLocale();
   const isBusy = isVideoEngineInstallBusy(installState.status);
   const isInitializing = installState.status === 'initializing';
   const isIndeterminate = isVideoEngineIndeterminate(installState.status);
   const percent = Math.round(Math.min(1, Math.max(0, installState.progress)) * 100);
   const isError = installState.status === 'error';
   const showBytes = installState.status === 'downloading' && installState.totalBytes > 0;
-  const statusMessage = installState.message || 'Preparando descarga…';
+  const statusMessage = installState.message || __('Preparing download…');
+  const descriptionTemplate = __(
+    'On desktop, Velox does not play video with HTML to guarantee smooth 4K at 60fps. Download the external module :module (pipeline :pipeline, ~30 MB compressed).',
+  );
+  const [descBeforeModule = '', descAfterModule = ''] = descriptionTemplate.split(':module');
+  const [descBetween = '', descAfterPipeline = ''] = descAfterModule.split(':pipeline');
 
   return (
     <section
@@ -56,16 +64,18 @@ function VideoEnginePromptInner({
               id="velox-video-engine-title"
               className="text-base font-semibold text-ink-bright leading-snug"
             >
-              {isInitializing ? 'Preparando motor de video 4K60' : 'Motor de video 4K60 requerido'}
+              {isInitializing ? __('Preparing 4K60 video engine') : __('4K60 video engine required')}
             </h2>
             <p className="mt-1 text-caption text-ink-soft truncate">{title}</p>
           </div>
         </div>
 
         <p className="text-caption text-ink-time leading-relaxed">
-          En escritorio, Velox no reproduce video con HTML para garantizar fluidez real en 4K a 60fps.
-          Descarga el módulo externo <span className="font-mono text-ink-bright">libmpv-2.dll</span>{' '}
-          (pipeline <span className="font-mono text-sky-300">gpu-next + d3d11va</span>, ~30 MB comprimido).
+          {descBeforeModule}
+          <span className="font-mono text-ink-bright">libmpv-2.dll</span>
+          {descBetween}
+          <span className="font-mono text-sky-300">gpu-next + d3d11va</span>
+          {descAfterPipeline}
         </p>
 
         {isBusy && (
@@ -84,7 +94,7 @@ function VideoEnginePromptInner({
             </div>
             <div
               role="progressbar"
-              aria-label="Progreso de instalación del motor de video 4K60"
+              aria-label={__('4K60 video engine installation progress')}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={percent}
@@ -105,7 +115,7 @@ function VideoEnginePromptInner({
             )}
             {isIndeterminate && (
               <p className="text-tiny text-ink-subtle leading-snug">
-                No cierres la ventana; el reproductor aparecerá cuando el video esté listo.
+                {__('Do not close the window; the player will appear when the video is ready.')}
               </p>
             )}
           </div>
@@ -124,7 +134,7 @@ function VideoEnginePromptInner({
           {isBusy ? (
             isInitializing ? (
               <span className="px-3 py-2 text-caption font-medium text-ink-soft">
-                Iniciando motor…
+                {__('Starting engine…')}
               </span>
             ) : (
               <button
@@ -132,7 +142,7 @@ function VideoEnginePromptInner({
                 onClick={onCancelDownload}
                 className="px-4 py-2 rounded-lg border border-border-strong bg-panel text-caption font-medium text-ink-btn hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
-                Cancelar descarga
+                {__('Cancel download')}
               </button>
             )
           ) : (
@@ -142,14 +152,14 @@ function VideoEnginePromptInner({
                 onClick={onCloseVideo}
                 className="px-4 py-2 rounded-lg text-caption font-medium text-ink-btn hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
-                Cancelar
+                {__('Cancel')}
               </button>
               <button
                 type="button"
                 onClick={onDownload}
                 className="px-4 py-2 rounded-lg bg-white text-zinc-950 text-caption font-semibold hover:bg-sky-300 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
-                {isError ? 'Reintentar descarga' : 'Descargar libmpv'}
+                {isError ? __('Retry download') : __('Download libmpv')}
               </button>
             </>
           )}

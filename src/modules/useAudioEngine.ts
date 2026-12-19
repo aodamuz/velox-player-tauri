@@ -1,6 +1,8 @@
+import { effect, type ReadonlySignal } from '@preact/signals';
 import { useCallback, useEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { VeloxAudioGraph } from '../audioCompressor';
+import { __ } from '../localization';
 import type { PlaybackClock } from '../playbackClock';
 import {
   formatErrorDetail,
@@ -15,11 +17,11 @@ export interface UseAudioEngineParams {
   playbackClockRef: RefObject<PlaybackClock | null>;
   currentItem: MediaItem | null;
   active: boolean;
-  volume: number;
-  muted: boolean;
-  speed: number;
-  looping: boolean;
-  compressorEnabled: boolean;
+  volume: ReadonlySignal<number>;
+  muted: ReadonlySignal<boolean>;
+  speed: ReadonlySignal<number>;
+  looping: ReadonlySignal<boolean>;
+  compressorEnabled: ReadonlySignal<boolean>;
   onPlayingChange: (playing: boolean) => void;
   onReportError: (title: string, err: unknown) => void;
 }
@@ -43,64 +45,73 @@ export function useAudioEngine({
 }: UseAudioEngineParams) {
   const audioGraphRef = useRef<VeloxAudioGraph | null>(null);
   if (!audioGraphRef.current) {
-    audioGraphRef.current = new VeloxAudioGraph(compressorEnabled);
+    audioGraphRef.current = new VeloxAudioGraph(compressorEnabled.peek());
   }
 
-  const latestRef = useRef({
-    volume,
-    muted,
-    speed,
-    looping,
-    compressorEnabled,
-    currentItem,
-  });
-  latestRef.current = { volume, muted, speed, looping, compressorEnabled, currentItem };
+  const currentItemRef = useRef<MediaItem | null>(currentItem);
+  currentItemRef.current = currentItem;
 
   useEffect(() => {
     audioGraphRef.current?.setErrorHandler((err) => {
-      onReportError('No se pudo activar el procesador de audio', err);
+      onReportError(__('Could not enable audio processor'), err);
     });
   }, [onReportError]);
 
-  // Keep HTML5 element volume/muted synced while active
-  useEffect(() => {
-    if (!active || !mediaRef.current) return;
-    mediaRef.current.volume = volume;
-    mediaRef.current.muted = muted;
-  }, [active, mediaRef, volume, muted]);
-
-  // Keep playback speed synced while active
-  useEffect(() => {
-    if (!active || !mediaRef.current) return;
-    mediaRef.current.playbackRate = speed;
-  }, [active, mediaRef, speed]);
-
-  // Keep loop synced while active
-  useEffect(() => {
-    if (!active || !mediaRef.current) return;
-    mediaRef.current.loop = looping;
-  }, [active, mediaRef, looping]);
-
-  // Attach/update Web Audio leveler graph when active
+  // Keep HTML5 element volume/muted synced via signal effect (zero App re-render)
   useEffect(() => {
     if (!active) return;
-    const item = latestRef.current.currentItem;
-    const el = mediaRef.current;
-    if (
-      item &&
-      el &&
-      shouldAttachHtmlAudioGraph(item, compressorEnabled) &&
-      !audioGraphRef.current?.isAttached()
-    ) {
-      audioGraphRef.current?.unlock();
-      void audioGraphRef.current
-        ?.attach(el)
-        .then(() => {
-          audioGraphRef.current?.resume();
-        })
-        .catch((err) => onReportError('No se pudo activar el procesador de audio', err));
-    }
-    audioGraphRef.current?.setEnabled(compressorEnabled);
+    return effect(() => {
+      const nextVol = volume.value;
+      const nextMuted = muted.value;
+      if (!mediaRef.current) return;
+      mediaRef.current.volume = nextVol;
+      mediaRef.current.muted = nextMuted;
+    });
+  }, [active, mediaRef, volume, muted]);
+
+  // Keep playback speed synced via signal effect
+  useEffect(() => {
+    if (!active) return;
+    return effect(() => {
+      const nextSpeed = speed.value;
+      if (!mediaRef.current) return;
+      mediaRef.current.playbackRate = nextSpeed;
+    });
+  }, [active, mediaRef, speed]);
+
+  // Keep loop synced via signal effect
+  useEffect(() => {
+    if (!active) return;
+    return effect(() => {
+      const nextLoop = looping.value;
+      if (!mediaRef.current) return;
+      mediaRef.current.loop = nextLoop;
+    });
+  }, [active, mediaRef, looping]);
+
+  // Attach/update Web Audio leveler graph via signal effect
+  useEffect(() => {
+    if (!active) return;
+    return effect(() => {
+      const nextComp = compressorEnabled.value;
+      const item = currentItemRef.current;
+      const el = mediaRef.current;
+      if (
+        item &&
+        el &&
+        shouldAttachHtmlAudioGraph(item, nextComp) &&
+        !audioGraphRef.current?.isAttached()
+      ) {
+        audioGraphRef.current?.unlock();
+        void audioGraphRef.current
+          ?.attach(el)
+          .then(() => {
+            audioGraphRef.current?.resume();
+          })
+          .catch((err) => onReportError(__('Could not enable audio processor'), err));
+      }
+      audioGraphRef.current?.setEnabled(nextComp);
+    });
   }, [active, compressorEnabled, mediaRef, onReportError]);
 
   // Load & start playback whenever active item changes, or release element when inactive
@@ -121,8 +132,7 @@ export function useAudioEngine({
 
     if (!el) return;
 
-    const latest = latestRef.current;
-    const useAudioGraph = shouldAttachHtmlAudioGraph(currentItem, latest.compressorEnabled);
+    const useAudioGraph = shouldAttachHtmlAudioGraph(currentItem, compressorEnabled.peek());
     const alreadyAttached = Boolean(audioGraphRef.current?.isAttached());
     if (useAudioGraph) {
       audioGraphRef.current?.unlock();
@@ -133,10 +143,10 @@ export function useAudioEngine({
     }
 
     el.src = currentItem.url;
-    el.volume = latest.volume;
-    el.muted = latest.muted;
-    el.playbackRate = latest.speed;
-    el.loop = latest.looping;
+    el.volume = volume.peek();
+    el.muted = muted.peek();
+    el.playbackRate = speed.peek();
+    el.loop = looping.peek();
     el.load();
 
     if (useAudioGraph) {
@@ -145,7 +155,7 @@ export function useAudioEngine({
         .then(() => {
           audioGraphRef.current?.resume();
         })
-        .catch((err) => onReportError('No se pudo activar el procesador de audio', err));
+        .catch((err) => onReportError(__('Could not enable audio processor'), err));
     } else if (alreadyAttached) {
       audioGraphRef.current?.resume();
     }
@@ -164,7 +174,7 @@ export function useAudioEngine({
           onReportError(title, detail);
           return;
         }
-        onReportError('Error al iniciar reproducción', err);
+        onReportError(__('Could not restart playback'), err);
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -182,20 +192,20 @@ export function useAudioEngine({
   }, [mediaRef]);
 
   const unlockIfNeeded = useCallback(() => {
-    if (shouldAttachHtmlAudioGraph(latestRef.current.currentItem, latestRef.current.compressorEnabled)) {
+    if (shouldAttachHtmlAudioGraph(currentItemRef.current, compressorEnabled.peek())) {
       audioGraphRef.current?.unlock();
     }
-  }, []);
+  }, [compressorEnabled]);
 
   const handlePlayEvent = useCallback(() => {
     if (
       audioGraphRef.current?.isAttached() ||
-      shouldAttachHtmlAudioGraph(latestRef.current.currentItem, latestRef.current.compressorEnabled)
+      shouldAttachHtmlAudioGraph(currentItemRef.current, compressorEnabled.peek())
     ) {
       audioGraphRef.current?.resume();
     }
     onPlayingChange(true);
-  }, [onPlayingChange]);
+  }, [compressorEnabled, onPlayingChange]);
 
   const handlePauseEvent = useCallback(() => {
     audioGraphRef.current?.scheduleIdleSuspend();

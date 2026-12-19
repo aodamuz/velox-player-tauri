@@ -37,5 +37,7 @@ export interface ContextMenuProps {
   onSelectVisualizerSensitivity: (sensitivity: SensitivityId) => void;
   onToggleVisualizerTitle: () => void;
   onToggleKeepAwake: () => void;
+  onSelectLocale: (locale: string) => void;
+  onOpenSettings: () => void;
   onCheckUpdates: () => void;
 }

@@ -2,6 +2,7 @@ import gsap from 'gsap';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { isAppActive, subscribeAppActivity } from '../../appActivity';
 import {
   AudioAnalysisSnapshot,
   createAudioAnalysisSnapshot,
@@ -190,7 +191,7 @@ export class AudioStage3D {
   private handlePointerUpBound: (e: PointerEvent) => void;
   private handleContextLostBound: (e: Event) => void;
   private handleContextRestoredBound: () => void;
-  private handleVisibilityBound: () => void;
+  private unsubscribeActivity: () => void;
 
   constructor(options: AudioStageOptions) {
     this.container = options.container;
@@ -583,21 +584,22 @@ export class AudioStage3D {
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLostBound);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestoredBound);
 
-    this.handleVisibilityBound = () => {
-      if (document.hidden) {
+    this.unsubscribeActivity = subscribeAppActivity((isActive) => {
+      if (!isActive) {
         this.stopLoop();
       } else if (!this.disposed) {
         this.clock.getDelta();
         this.startLoop();
       }
-    };
-    document.addEventListener('visibilitychange', this.handleVisibilityBound);
+    });
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
 
     this.triggerTrackEntrance();
-    this.startLoop();
+    if (isAppActive()) {
+      this.startLoop();
+    }
   }
 
   private syncModeBlendsImmediate(mode: VisualizerMode): void {
@@ -826,14 +828,14 @@ export class AudioStage3D {
   }
 
   private wakeLoop(): void {
-    if (!this.disposed && !document.hidden && this.frameId === 0 && this.softwareTimerId === 0) {
+    if (!this.disposed && isAppActive() && this.frameId === 0 && this.softwareTimerId === 0) {
       this.clock.getDelta();
       this.startLoop();
     }
   }
 
   private startLoop(): void {
-    if (this.disposed || this.frameId !== 0 || this.softwareTimerId !== 0) return;
+    if (this.disposed || !isAppActive() || this.frameId !== 0 || this.softwareTimerId !== 0) return;
     this.tick();
   }
 
@@ -860,7 +862,7 @@ export class AudioStage3D {
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     const poll = () => {
-      if (this.disposed || document.hidden) {
+      if (this.disposed || !isAppActive()) {
         if (sync) gl.deleteSync(sync);
         this.softwareTimerId = 0;
         return;
@@ -880,7 +882,7 @@ export class AudioStage3D {
   }
 
   private tick = (): void => {
-    if (this.disposed || document.hidden) {
+    if (this.disposed || !isAppActive()) {
       this.frameId = 0;
       return;
     }
@@ -1328,7 +1330,7 @@ export class AudioStage3D {
     this.gsapCtx.revert();
     this.resizeObserver.disconnect();
 
-    document.removeEventListener('visibilitychange', this.handleVisibilityBound);
+    this.unsubscribeActivity();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDownBound);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUpBound);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLostBound);

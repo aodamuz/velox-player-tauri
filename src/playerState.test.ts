@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearResumePosition,
   createIdlePlaybackSnapshot,
+  cycleRepeatMode,
   dedupeById,
   formatErrorDetail,
   formatMediaPlaybackError,
@@ -10,21 +12,30 @@ import {
   isFatalMpvInitError,
   isVideoEngineIndeterminate,
   isVideoEngineInstallBusy,
+  MAX_RESUME_ENTRIES,
   mergePlaylistItems,
+  pickRandomOtherIndex,
+  removePlaylistItemAt,
   resolveHistoryEntryPath,
   resolveNextAction,
+  resolveNextIndexOnTrackEnd,
   resolvePlaybackBackend,
   resolvePrevAction,
+  resolveResumePosition,
+  resolveShuffledTrackStep,
   shouldAllowMpvFallbackOnError,
   shouldAttachHtmlAudioGraph,
   shouldBlockHtmlVideoOnDesktop,
   shouldMergeOsOpenBurst,
+  shouldNativeLoopTrack,
   shouldRevealMpvSurface,
+  shouldSaveResumePosition,
   shouldShowHistoryButton,
   shouldShowVideoEnginePrompt,
   shouldShutdownMpv,
   shouldUseMpvForMedia,
   shouldUseTransparentWebview,
+  updateResumePositions,
 } from './playerState';
 import { isSupportedMediaPath, naturalCompare } from './playlist';
 import { formatDuration, mapKeyDown } from './shortcuts';
@@ -91,11 +102,11 @@ test('isFatalMpvInitError detects initialization and unsupported handle errors',
 });
 
 test('formatMediaPlaybackError returns clear localized messages by MediaError code', () => {
-  assert.equal(formatMediaPlaybackError(4, true), 'Formato de audio no compatible con el motor web');
-  assert.equal(formatMediaPlaybackError(4, false), 'Formato o códec de video no compatible');
-  assert.equal(formatMediaPlaybackError(3, false), 'Error al decodificar el video');
-  assert.equal(formatMediaPlaybackError(2, false), 'Error de red al cargar el video');
-  assert.equal(formatMediaPlaybackError(undefined, false), 'Error de reproducción');
+  assert.equal(formatMediaPlaybackError(4, true), 'Audio format not supported by the web engine');
+  assert.equal(formatMediaPlaybackError(4, false), 'Unsupported video format or codec');
+  assert.equal(formatMediaPlaybackError(3, false), 'Error decoding video');
+  assert.equal(formatMediaPlaybackError(2, false), 'Network error while loading video');
+  assert.equal(formatMediaPlaybackError(undefined, false), 'Playback error');
 });
 
 test('formatErrorDetail extracts readable details without [object Object]', () => {
@@ -103,8 +114,8 @@ test('formatErrorDetail extracts readable details without [object Object]', () =
   assert.equal(formatErrorDetail('  MPV_ERROR_LOADING_FAILED  '), 'MPV_ERROR_LOADING_FAILED');
   assert.equal(formatErrorDetail({ message: 'Permission denied' }), 'Permission denied');
   assert.equal(formatErrorDetail({ code: 4 }), '{"code":4}');
-  assert.equal(formatErrorDetail(null), 'Error desconocido');
-  assert.equal(formatErrorDetail({}), 'Error desconocido');
+  assert.equal(formatErrorDetail(null), 'Unknown error');
+  assert.equal(formatErrorDetail({}), 'Unknown error');
 });
 
 test('isAbortError detects DOMException/Error AbortError only', () => {
@@ -193,7 +204,7 @@ test('web mode clears history across reloads while preserving audio preferences'
     const sampleEntry = {
       id: 'song.mp3::123::456',
       title: 'song.mp3',
-      subtitle: 'Archivo local',
+      subtitle: 'Local file',
       lastPlayedSecs: 100,
       isAudio: true,
     };
@@ -397,3 +408,174 @@ test('dedupeById and mergePlaylistItems preserve unique natural order and active
   assert.equal(merged.addedCount, 2);
 });
 
+test('cycleRepeatMode and shouldNativeLoopTrack handle off, all, and one modes', () => {
+  assert.equal(cycleRepeatMode('off'), 'all');
+  assert.equal(cycleRepeatMode('all'), 'one');
+  assert.equal(cycleRepeatMode('one'), 'off');
+
+  assert.equal(shouldNativeLoopTrack('off', 1), false);
+  assert.equal(shouldNativeLoopTrack('off', 3), false);
+  assert.equal(shouldNativeLoopTrack('all', 1), true);
+  assert.equal(shouldNativeLoopTrack('all', 3), false);
+  assert.equal(shouldNativeLoopTrack('one', 1), true);
+  assert.equal(shouldNativeLoopTrack('one', 3), true);
+});
+
+test('pickRandomOtherIndex never picks the active index when multiple items exist', () => {
+  assert.equal(pickRandomOtherIndex(0, 1, () => 0.5), 0);
+  assert.equal(pickRandomOtherIndex(0, 3, () => 0.0), 1);
+  assert.equal(pickRandomOtherIndex(0, 3, () => 0.99), 2);
+  assert.equal(pickRandomOtherIndex(1, 3, () => 0.0), 0);
+  assert.equal(pickRandomOtherIndex(1, 3, () => 0.6), 2);
+  assert.equal(pickRandomOtherIndex(2, 3, () => 0.99), 1);
+  assert.equal(pickRandomOtherIndex(99, 3, () => 0.0), 1);
+});
+
+test('resolveNextIndexOnTrackEnd respects repeat mode and shuffle', () => {
+  assert.equal(resolveNextIndexOnTrackEnd(0, 0, 'all', false), null);
+  assert.equal(resolveNextIndexOnTrackEnd(0, 1, 'all', false), null);
+  assert.equal(resolveNextIndexOnTrackEnd(0, 3, 'one', false), null);
+  assert.equal(resolveNextIndexOnTrackEnd(0, 3, 'one', true), null);
+
+  assert.equal(resolveNextIndexOnTrackEnd(0, 3, 'off', false), 1);
+  assert.equal(resolveNextIndexOnTrackEnd(2, 3, 'off', false), null);
+  assert.equal(resolveNextIndexOnTrackEnd(2, 3, 'all', false), 0);
+
+  assert.equal(resolveNextIndexOnTrackEnd(2, 3, 'off', true, () => 0.0), 0);
+  assert.equal(resolveNextIndexOnTrackEnd(0, 3, 'all', true, () => 0.99), 2);
+});
+
+test('resolveShuffledTrackStep handles sequential and shuffled stepping', () => {
+  assert.equal(resolveShuffledTrackStep(0, 1, false, 'next'), null);
+  assert.equal(resolveShuffledTrackStep(0, 1, true, 'prev'), null);
+  assert.equal(resolveShuffledTrackStep(2, 3, false, 'next'), 0);
+  assert.equal(resolveShuffledTrackStep(0, 3, false, 'prev'), 2);
+  assert.equal(resolveShuffledTrackStep(1, 3, true, 'next', () => 0.0), 0);
+  assert.equal(resolveShuffledTrackStep(1, 3, true, 'prev', () => 0.99), 2);
+});
+
+test('removePlaylistItemAt adjusts active index and flags removed active track', () => {
+  const list = ['a', 'b', 'c'];
+
+  assert.deepEqual(removePlaylistItemAt(list, 1, -1), {
+    items: ['a', 'b', 'c'],
+    currentIndex: 1,
+    removedActive: false,
+  });
+  assert.deepEqual(removePlaylistItemAt(list, 1, 5), {
+    items: ['a', 'b', 'c'],
+    currentIndex: 1,
+    removedActive: false,
+  });
+  assert.deepEqual(removePlaylistItemAt(list, 2, 0), {
+    items: ['b', 'c'],
+    currentIndex: 1,
+    removedActive: false,
+  });
+  assert.deepEqual(removePlaylistItemAt(list, 0, 2), {
+    items: ['a', 'b'],
+    currentIndex: 0,
+    removedActive: false,
+  });
+  assert.deepEqual(removePlaylistItemAt(list, 1, 1), {
+    items: ['a', 'c'],
+    currentIndex: 1,
+    removedActive: true,
+  });
+  assert.deepEqual(removePlaylistItemAt(list, 2, 2), {
+    items: ['a', 'b'],
+    currentIndex: 1,
+    removedActive: true,
+  });
+  assert.deepEqual(removePlaylistItemAt(['only'], 0, 0), {
+    items: [],
+    currentIndex: 0,
+    removedActive: true,
+  });
+});
+
+test('resume position helpers enforce thresholds, clearing, and entry bounds', () => {
+  assert.equal(shouldSaveResumePosition(4, 120), false);
+  assert.equal(shouldSaveResumePosition(10, 20), false);
+  assert.equal(shouldSaveResumePosition(115, 120), false);
+  assert.equal(shouldSaveResumePosition(960, 1000), false);
+  assert.equal(shouldSaveResumePosition(Number.NaN, 120), false);
+  assert.equal(shouldSaveResumePosition(45.8, 120), true);
+
+  assert.equal(resolveResumePosition(undefined, 120), null);
+  assert.equal(resolveResumePosition(3, 120), null);
+  assert.equal(resolveResumePosition(45.9, 120), 45);
+  assert.equal(resolveResumePosition(115, 120), null);
+
+  let map: Record<string, number> = {};
+  map = updateResumePositions(map, 'a', 45.7, 120);
+  assert.deepEqual(map, { a: 45 });
+  // Same rounded second keeps reference unchanged
+  assert.equal(updateResumePositions(map, 'a', 45.2, 120), map);
+  // Playing past threshold removes saved entry
+  assert.deepEqual(updateResumePositions(map, 'a', 115, 120), {});
+  assert.deepEqual(clearResumePosition({ a: 45, b: 30 }, 'a'), { b: 30 });
+
+  let bounded: Record<string, number> = {};
+  for (let i = 0; i < MAX_RESUME_ENTRIES + 5; i++) {
+    bounded = updateResumePositions(bounded, `t${i}`, 60, 300);
+  }
+  assert.equal(Object.keys(bounded).length, MAX_RESUME_ENTRIES);
+  assert.equal('t0' in bounded, false);
+  assert.equal(`t${MAX_RESUME_ENTRIES + 4}` in bounded, true);
+});
+
+test('resumePositions persist on desktop and are cleared/skipped on web', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (k: string) => store.get(k) ?? null,
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  try {
+    savePersistedState(
+      {
+        volume: 0.8,
+        muted: false,
+        compressorEnabled: false,
+        history: [],
+        resumePositions: { 'path::/v/movie.mkv': 142.8, bad: -5, zero: 0 },
+      },
+      true,
+    );
+    const desktopLoaded = loadPersistedState(true);
+    assert.deepEqual(desktopLoaded.resumePositions, { 'path::/v/movie.mkv': 142.8 });
+
+    const webLoaded = loadPersistedState(false);
+    assert.deepEqual(webLoaded.resumePositions, {});
+
+    savePersistedState(
+      {
+        volume: 0.8,
+        muted: false,
+        compressorEnabled: false,
+        history: [],
+        resumePositions: { 'path::/v/movie.mkv': 200 },
+      },
+      false,
+    );
+    assert.deepEqual(loadPersistedState(true).resumePositions, {});
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage: Storage }).localStorage = prevStorage;
+    }
+  }
+});

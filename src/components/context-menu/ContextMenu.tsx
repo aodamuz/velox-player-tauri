@@ -3,6 +3,8 @@ import {
   getAvailableFormatsForItems,
   getContextMenuLabels,
 } from '../../converter';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { ContextMenuActions } from './ContextMenuActions';
 import {
   computeMenuPosition,
@@ -43,8 +45,11 @@ function ContextMenuInner({
   onSelectVisualizerSensitivity,
   onToggleVisualizerTitle,
   onToggleKeepAwake,
+  onSelectLocale,
+  onOpenSettings,
   onCheckUpdates,
 }: ContextMenuProps) {
+  useLocale();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
@@ -163,7 +168,7 @@ function ContextMenuInner({
     <div
       ref={menuRef}
       role="menu"
-      aria-label="Menú contextual"
+      aria-label={__('Context menu')}
       onKeyDown={handleKeyDown}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -216,6 +221,8 @@ function ContextMenuInner({
           onSelectVisualizerSensitivity={onSelectVisualizerSensitivity}
           onToggleVisualizerTitle={onToggleVisualizerTitle}
           onToggleKeepAwake={onToggleKeepAwake}
+          onSelectLocale={onSelectLocale}
+          onOpenSettings={onOpenSettings}
           onCheckUpdates={onCheckUpdates}
         />
       </div>

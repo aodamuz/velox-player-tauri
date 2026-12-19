@@ -2,7 +2,9 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type Update } from '@tauri-apps/plugin-updater';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useSignal } from '@preact/signals';
+import { useCallback, useEffect, useRef } from 'preact/hooks';
+import { __ } from '../localization';
 import {
   AUTO_CHECK_DELAY_MS,
   CHECK_TIMEOUT_MS,
@@ -62,8 +64,15 @@ function createInitialSnapshot(lastCheckedAt: number | null): UpdaterSnapshot {
 export function useUpdater(onShowOsd?: (text: string) => void) {
   const isDesktop = isTauri();
   const persistedRef = useRef<UpdaterPersistedState>(readPersistedState());
-  const [snapshot, setSnapshot] = useState<UpdaterSnapshot>(() =>
+  const snapshotSignal = useSignal<UpdaterSnapshot>(
     createInitialSnapshot(persistedRef.current.lastCheckedAt),
+  );
+  const setSnapshot = useCallback(
+    (next: UpdaterSnapshot | ((prev: UpdaterSnapshot) => UpdaterSnapshot)) => {
+      snapshotSignal.value =
+        typeof next === 'function' ? next(snapshotSignal.peek()) : next;
+    },
+    [snapshotSignal],
   );
 
   const pendingUpdateRef = useRef<Update | null>(null);
@@ -128,8 +137,9 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
               ...prev,
               status: 'unsupported',
               panelOpen: true,
-              message:
-                'Las actualizaciones automáticas firmadas se verifican e instalan desde la app de escritorio para Windows (Velox Player).',
+              message: __(
+                'Signed automatic updates are checked and installed from the Windows desktop app (Velox Player).',
+              ),
             }));
           }
           return;
@@ -148,8 +158,9 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
               status: 'unconfigured',
               panelOpen: true,
               currentVersion: cfg.currentVersion,
-              message:
-                'Falta configurar la clave pública de firma (pubkey) en tauri.conf.json y el secreto TAURI_SIGNING_PRIVATE_KEY en GitHub para activar actualizaciones firmadas.',
+              message: __(
+                'The signing public key (pubkey) in tauri.conf.json and the TAURI_SIGNING_PRIVATE_KEY secret in GitHub must be configured to enable signed updates.',
+              ),
             }));
           }
           return;
@@ -160,7 +171,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
           status: 'checking',
           panelOpen: manual ? true : prev.panelOpen,
           currentVersion: cfg.currentVersion,
-          message: 'Consultando última versión…',
+          message: __('Checking latest version…'),
         }));
 
         try {
@@ -181,11 +192,13 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
               downloadedBytes: 0,
               totalBytes: 0,
               progress: 0,
-              message: 'Tienes la versión más reciente instalada.',
+              message: __('You have the latest version installed.'),
               lastCheckedAt: checkedAt,
             }));
             if (manual) {
-              onShowOsdRef.current?.(`Velox Player está actualizado (v${cfg.currentVersion})`);
+              onShowOsdRef.current?.(
+                __('Velox Player is up to date (v:version)', { version: cfg.currentVersion }),
+              );
             }
             return;
           }
@@ -229,7 +242,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
         inFlightCheckRef.current = null;
       }
     },
-    [disposePendingUpdate, isDesktop, loadConfigStatus, persistUpdate],
+    [disposePendingUpdate, isDesktop, loadConfigStatus, persistUpdate, setSnapshot],
   );
 
   const installUpdate = useCallback(async () => {
@@ -247,7 +260,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
       downloadedBytes: 0,
       totalBytes: 0,
       progress: 0,
-      message: 'Descargando actualización firmada…',
+      message: __('Downloading signed update…'),
     }));
 
     try {
@@ -262,7 +275,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
                 totalBytes: contentLength,
                 downloadedBytes: 0,
                 progress: 0,
-                message: 'Descargando actualización firmada…',
+                message: __('Downloading signed update…'),
               }));
               break;
             }
@@ -274,7 +287,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
                 downloadedBytes: downloaded,
                 totalBytes: contentLength,
                 progress: computeDownloadProgress(downloaded, contentLength),
-                message: 'Descargando actualización firmada…',
+                message: __('Downloading signed update…'),
               }));
               break;
             }
@@ -283,7 +296,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
                 ...prev,
                 status: 'installing',
                 progress: 1,
-                message: 'Instalando y reiniciando Velox Player…',
+                message: __('Installing and restarting Velox Player…'),
               }));
               break;
             }
@@ -305,7 +318,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
     } finally {
       busyInstallingRef.current = false;
     }
-  }, [disposePendingUpdate]);
+  }, [disposePendingUpdate, setSnapshot]);
 
   const dismissPanel = useCallback(() => {
     const pending = pendingUpdateRef.current;
@@ -316,7 +329,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
       });
     }
     setSnapshot((prev) => ({ ...prev, panelOpen: false }));
-  }, [persistUpdate]);
+  }, [persistUpdate, setSnapshot]);
 
   // Automatic check after startup idle grace + cooldown-gated window focus check + tray event listener
   useEffect(() => {
@@ -365,7 +378,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
   }, [checkForUpdates, disposePendingUpdate, isDesktop]);
 
   return {
-    updater: snapshot,
+    updaterSignal: snapshotSignal,
     checkForUpdates: useCallback(() => void checkForUpdates({ manual: true }), [checkForUpdates]),
     installUpdate: useCallback(() => void installUpdate(), [installUpdate]),
     dismissPanel,

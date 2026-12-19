@@ -1,6 +1,8 @@
 import type { ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { VeloxAudioGraph } from '../../audioCompressor';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { MusicNoteIcon } from '../Icons';
 import { pure } from '../pure';
 import type { PaletteId, SensitivityId, VisualizerMode } from './visualizerOptions';
@@ -49,6 +51,7 @@ function loadAudioVisualizer(): Promise<AudioVisualizerComponent> {
 }
 
 function LazyAudioVisualizerInner(props: LazyAudioVisualizerProps) {
+  useLocale();
   const [LoadedComp, setLoadedComp] = useState<AudioVisualizerComponent | null>(
     () => cachedComponent,
   );
@@ -81,7 +84,11 @@ function LazyAudioVisualizerInner(props: LazyAudioVisualizerProps) {
     <button
       type="button"
       onClick={props.onClick}
-      aria-label={props.isPlaying ? `Audio: ${props.title}` : `Audio en pausa: ${props.title}`}
+      aria-label={
+        props.isPlaying
+          ? __('Audio: :title', { title: props.title })
+          : __('Audio paused: :title', { title: props.title })
+      }
       className="relative size-full flex flex-col items-center justify-center bg-canvas px-6 text-center cursor-pointer select-none"
     >
       <MusicNoteIcon className="size-10 text-sky-400 mb-4" />
@@ -90,7 +97,7 @@ function LazyAudioVisualizerInner(props: LazyAudioVisualizerProps) {
       </h1>
       <p className="mt-2 text-caption text-ink-muted">
         {props.subtitle}
-        {loadFailed ? ' · Modo de compatibilidad' : ''}
+        {loadFailed ? ` · ${__('Compatibility mode')}` : ''}
       </p>
     </button>
   );

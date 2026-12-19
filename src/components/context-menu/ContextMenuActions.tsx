@@ -5,14 +5,16 @@ import {
   ConversionFormatOption,
   ResolvedContextTarget,
 } from '../../converter';
-import { FolderOpenIcon, PauseIcon, PlayIcon, RefreshIcon, TrashIcon } from '../Icons';
+import { __ } from '../../localization';
+import { FolderOpenIcon, PauseIcon, PlayIcon, RefreshIcon, SettingsIcon, TrashIcon } from '../Icons';
 import type { PaletteId, SensitivityId, VisualizerMode } from '../visualizer/visualizerOptions';
 import { ContextMenuItem } from './ContextMenuItem';
 import { ConvertSubmenu } from './ConvertSubmenu';
 import { getViewportBounds, shouldOpenSubmenuOnHover } from './floatingPosition';
+import { LanguageSubmenu } from './LanguageSubmenu';
 import { VisualizerSubmenu } from './VisualizerSubmenu';
 
-type SubmenuId = 'visualizer' | 'convert';
+type SubmenuId = 'visualizer' | 'convert' | 'language';
 
 const SUBMENU_CLOSE_GRACE_MS = 280;
 const SUBMENU_SWITCH_INTENT_MS = 150;
@@ -48,6 +50,8 @@ interface ContextMenuActionsProps {
   onSelectVisualizerSensitivity: (sensitivity: SensitivityId) => void;
   onToggleVisualizerTitle: () => void;
   onToggleKeepAwake: () => void;
+  onSelectLocale: (locale: string) => void;
+  onOpenSettings: () => void;
   onCheckUpdates: () => void;
 }
 
@@ -82,6 +86,8 @@ export function ContextMenuActions({
   onSelectVisualizerSensitivity,
   onToggleVisualizerTitle,
   onToggleKeepAwake,
+  onSelectLocale,
+  onOpenSettings,
   onCheckUpdates,
 }: ContextMenuActionsProps) {
   const historyItem = target.mode === 'history-item' ? target.items[0] : undefined;
@@ -218,13 +224,29 @@ export function ContextMenuActions({
     () => onRunAndClose(onOpenConvertFile),
     [onRunAndClose, onOpenConvertFile],
   );
+  const handleLanguageEnter = useCallback(
+    (e: TargetedPointerEvent<HTMLDivElement>) => handleSubmenuEnter('language', e.pointerType),
+    [handleSubmenuEnter],
+  );
+  const handleLanguageLeave = useCallback(
+    (e: TargetedPointerEvent<HTMLDivElement>) => handleSubmenuLeave('language', e.pointerType),
+    [handleSubmenuLeave],
+  );
+  const handleLanguageToggle = useCallback(
+    () => handleSubmenuToggle('language', true),
+    [handleSubmenuToggle],
+  );
+  const handleSelectLanguage = useCallback(
+    (locale: string) => onRunAndClose(() => onSelectLocale(locale)),
+    [onRunAndClose, onSelectLocale],
+  );
 
   return (
     <>
       {target.mode === 'current' && (
         <ContextMenuItem
           icon={isPlaying ? <PauseIcon className="size-4" /> : <PlayIcon className="size-4" />}
-          label={isPlaying ? 'Pausar' : 'Reproducir'}
+          label={isPlaying ? __('Pause') : __('Play')}
           onSelect={() => onRunAndClose(onTogglePlayPause)}
         />
       )}
@@ -248,7 +270,7 @@ export function ContextMenuActions({
           />
           <ContextMenuItem
             icon={<span className="text-sky-400 font-semibold">{visualizerTitleVisible ? '◉' : '○'}</span>}
-            label={visualizerTitleVisible ? 'Ocultar título' : 'Mostrar título'}
+            label={visualizerTitleVisible ? __('Hide title') : __('Show title')}
             onSelect={() => onRunAndClose(onToggleVisualizerTitle)}
           />
         </>
@@ -258,7 +280,7 @@ export function ContextMenuActions({
         <>
           <ContextMenuItem
             icon={<PlayIcon className="size-4" />}
-            label="Reproducir"
+            label={__('Play')}
             onSelect={() => onRunAndClose(() => onPlayHistoryItem(historyItem.id))}
           />
           <ContextMenuItem
@@ -267,7 +289,7 @@ export function ContextMenuActions({
                 {clickedHistorySelected ? '✓' : '○'}
               </span>
             }
-            label={clickedHistorySelected ? 'Deseleccionar' : 'Seleccionar'}
+            label={clickedHistorySelected ? __('Deselect') : __('Select')}
             onSelect={() => onRunAndClose(() => onToggleSelectHistoryItem(historyItem.id))}
           />
         </>
@@ -291,12 +313,12 @@ export function ContextMenuActions({
         <>
           <ContextMenuItem
             icon={<span className="text-ink-soft">✕</span>}
-            label={`Deseleccionar (${selectedCount})`}
+            label={__('Deselect (:count)', { count: selectedCount })}
             onSelect={() => onRunAndClose(onClearSelection)}
           />
           <ContextMenuItem
             icon={<TrashIcon className="size-4" />}
-            label={`Eliminar seleccionados (${selectedCount})`}
+            label={__('Remove selected (:count)', { count: selectedCount })}
             tone="danger"
             onSelect={() => onRunAndClose(onRemoveSelectedHistory)}
           />
@@ -306,7 +328,7 @@ export function ContextMenuActions({
       {!canClearSelection && target.mode === 'all-history' && target.items.length > 0 && (
         <ContextMenuItem
           icon={<TrashIcon className="size-4" />}
-          label={`Limpiar historial (${target.items.length})`}
+          label={__('Clear history (:count)', { count: target.items.length })}
           tone="danger"
           onSelect={() => onRunAndClose(onClearHistory)}
         />
@@ -316,14 +338,14 @@ export function ContextMenuActions({
         <>
           <ContextMenuItem
             icon={<TrashIcon className="size-4" />}
-            label="Quitar del historial"
+            label={__('Remove from history')}
             tone="danger"
             onSelect={() => onRunAndClose(() => onRemoveHistoryItem(historyItem.id))}
           />
           {clickedHistorySelected && selectedCount > 1 && (
             <ContextMenuItem
               icon={<TrashIcon className="size-4" />}
-              label={`Eliminar seleccionados (${selectedCount})`}
+              label={__('Remove selected (:count)', { count: selectedCount })}
               tone="danger"
               onSelect={() => onRunAndClose(onRemoveSelectedHistory)}
             />
@@ -339,19 +361,32 @@ export function ContextMenuActions({
                 {keepAwake ? '◉' : '○'}
               </span>
             }
-            label="Mantener pantalla encendida"
+            label={__('Keep screen awake')}
             divided
             onSelect={() => onRunAndClose(onToggleKeepAwake)}
           />
           <ContextMenuItem
             icon={<FolderOpenIcon className="size-4" />}
-            label="Abrir archivo…"
+            label={__('Open file…')}
             divided
             onSelect={() => onRunAndClose(onOpenFile)}
           />
+          <LanguageSubmenu
+            open={openSubmenu === 'language'}
+            onPointerEnter={handleLanguageEnter}
+            onPointerLeave={handleLanguageLeave}
+            onToggle={handleLanguageToggle}
+            onCloseSubmenu={handleCloseSubmenu}
+            onSelectLocale={handleSelectLanguage}
+          />
+          <ContextMenuItem
+            icon={<SettingsIcon className="size-4" />}
+            label={__('Settings…')}
+            onSelect={() => onRunAndClose(onOpenSettings)}
+          />
           <ContextMenuItem
             icon={<RefreshIcon className="size-4" />}
-            label="Buscar actualizaciones…"
+            label={__('Check for updates…')}
             onSelect={() => onRunAndClose(onCheckUpdates)}
           />
         </>

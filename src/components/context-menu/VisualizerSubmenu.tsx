@@ -1,5 +1,7 @@
 import type { TargetedPointerEvent } from 'preact';
 import { useRef } from 'preact/hooks';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { ChevronRightIcon, MusicNoteIcon } from '../Icons';
 import { pure } from '../pure';
 import {
@@ -43,6 +45,7 @@ function VisualizerSubmenuInner({
   onSelectPalette,
   onSelectSensitivity,
 }: VisualizerSubmenuProps) {
+  useLocale();
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -71,7 +74,7 @@ function VisualizerSubmenuInner({
       >
         <span className="flex items-center gap-2.5 min-w-0">
           <MusicNoteIcon className="size-4 shrink-0 text-sky-400" />
-          <span className="truncate">Visualizador 3D</span>
+          <span className="truncate">{__('3D Visualizer')}</span>
         </span>
         <ChevronRightIcon className="size-3.5 shrink-0 text-ink-soft" />
       </button>
@@ -80,7 +83,7 @@ function VisualizerSubmenuInner({
         <div
           ref={panelRef}
           role="menu"
-          aria-label="Opciones del visualizador 3D"
+          aria-label={__('3D visualizer options')}
           data-submenu-placement={floating.placement}
           style={{
             left: `${floating.left}px`,
@@ -98,11 +101,11 @@ function VisualizerSubmenuInner({
               className="w-full px-3.5 py-2 mb-1 border-b border-border-subtle flex items-center gap-2 text-left text-label font-medium text-sky-300 hover:bg-white/8 hover:text-sky-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
             >
               <ChevronRightIcon className="size-3.5 shrink-0 rotate-180" />
-              <span className="min-w-0 truncate">Volver</span>
+              <span className="min-w-0 truncate">{__('Back')}</span>
             </button>
           )}
           {/* Shapes / Modes */}
-          <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">Forma y escena</div>
+          <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">{__('Shape & scene')}</div>
           {VISUALIZER_MODES.map((m) => {
             const active = mode === m.id;
             return (
@@ -114,7 +117,7 @@ function VisualizerSubmenuInner({
                 onClick={() => onSelectMode(m.id)}
                 className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
               >
-                <span className="min-w-0 truncate">{m.label}</span>
+                <span className="min-w-0 truncate">{__(m.label)}</span>
                 {active && <span className="text-sky-400 font-semibold text-micro shrink-0">✓</span>}
               </button>
             );
@@ -122,7 +125,7 @@ function VisualizerSubmenuInner({
 
           {/* Palettes */}
           <div className="mt-1 pt-1 border-t border-border-subtle">
-            <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">Paleta cromática</div>
+            <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">{__('Color palette')}</div>
             {PALETTE_IDS.map((pid) => {
               const cfg = VISUALIZER_PALETTE_META[pid];
               const active = palette === pid;
@@ -141,7 +144,7 @@ function VisualizerSubmenuInner({
                       className="size-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: cfg.swatchHex }}
                     />
-                    <span className="min-w-0 truncate">{cfg.label}</span>
+                    <span className="min-w-0 truncate">{__(cfg.label)}</span>
                   </span>
                   {active && <span className="text-sky-400 font-semibold text-micro shrink-0">✓</span>}
                 </button>
@@ -151,7 +154,7 @@ function VisualizerSubmenuInner({
 
           {/* Sensitivity */}
           <div className="mt-1 pt-1 border-t border-border-subtle">
-            <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">Sensibilidad</div>
+            <div className="px-3.5 py-1 text-tiny font-semibold text-ink-subtle">{__('Sensitivity')}</div>
             {SENSITIVITY_OPTIONS.map((opt) => {
               const active = sensitivity === opt.id;
               return (
@@ -163,7 +166,7 @@ function VisualizerSubmenuInner({
                   onClick={() => onSelectSensitivity(opt.id)}
                   className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-left text-label text-ink-primary hover:bg-white/8 hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400"
                 >
-                  <span className="min-w-0 truncate">{opt.label}</span>
+                  <span className="min-w-0 truncate">{__(opt.label)}</span>
                   {active && <span className="text-sky-400 font-semibold text-micro shrink-0">✓</span>}
                 </button>
               );

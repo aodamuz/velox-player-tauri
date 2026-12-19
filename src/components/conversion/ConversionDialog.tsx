@@ -26,6 +26,8 @@ import {
   getFfmpegStatus,
   probeConversionSource,
 } from '../../ffmpegRunner';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { CloseIcon, ConvertIcon, FilmIcon, FolderOpenIcon, MusicNoteIcon, TrashIcon } from '../Icons';
 import { pure } from '../pure';
 
@@ -48,9 +50,9 @@ interface ConversionDialogProps {
 const VIDEO_BITRATE_PRESETS = [2000, 4500, 8000, 14000] as const;
 const MP3_MODE_OPTIONS = ['cbr', 'vbr'] as const;
 const MP4_VIDEO_MODE_OPTIONS = [
-  { id: 'crf', label: 'Calidad (CRF)' },
-  { id: 'bitrate', label: 'Bitrate fijo' },
-  { id: 'copy', label: 'Copia directa' },
+  { id: 'crf', label: 'Quality (CRF)' },
+  { id: 'bitrate', label: 'Fixed bitrate' },
+  { id: 'copy', label: 'Direct copy' },
 ] as const;
 const OPTIONS_PERSIST_DEBOUNCE_MS = 250;
 
@@ -64,6 +66,7 @@ function ConversionDialogInner({
   onStart,
   onClose,
 }: ConversionDialogProps) {
+  const locale = useLocale();
   const [format, setFormat] = useState<ConversionFormatId>(initialFormat);
   const [options, setOptions] = useState<ConversionOptions>(() => loadConversionOptions());
   const [probes, setProbes] = useState<Record<string, ConversionSourceItem['probe']>>({});
@@ -162,7 +165,7 @@ function ConversionDialogInner({
 
   const validationError = useMemo(
     () => validateConversionOptions(format, options),
-    [format, options],
+    [format, options, locale],
   );
 
   const scheduleSaveOptions = useCallback((next: ConversionOptions) => {
@@ -204,11 +207,11 @@ function ConversionDialogInner({
   const canSubmit = enrichedSources.length > 0 && !validationError;
 
   const engineLabel = (() => {
-    if (!ffmpegStatus) return 'Detectando motor…';
-    if (ffmpegStatus.kind === 'system') return 'FFmpeg del sistema';
-    if (ffmpegStatus.kind === 'cached') return 'FFmpeg en caché';
-    if (ffmpegStatus.kind === 'wasm') return 'Motor web bajo demanda';
-    return 'FFmpeg no detectado';
+    if (!ffmpegStatus) return __('Detecting engine…');
+    if (ffmpegStatus.kind === 'system') return __('System FFmpeg');
+    if (ffmpegStatus.kind === 'cached') return __('Cached FFmpeg');
+    if (ffmpegStatus.kind === 'wasm') return __('On-demand web engine');
+    return __('FFmpeg not detected');
   })();
 
   const handleDrop = (e: TargetedDragEvent<HTMLDivElement>) => {
@@ -260,17 +263,17 @@ function ConversionDialogInner({
           <div className="min-w-0">
             <h2 id="velox-convert-title" className="text-base font-semibold text-ink-bright flex items-center gap-2">
               <ConvertIcon className="size-4 text-sky-400 shrink-0" />
-              <span>Convertir archivo</span>
+              <span>{__('Convert file')}</span>
             </h2>
             <p className="mt-0.5 text-micro text-ink-soft leading-snug">
-              Cualquier entrada compatible con FFmpeg · {engineLabel}
+              {__('Any FFmpeg-compatible input · :engine', { engine: engineLabel })}
             </p>
           </div>
           <button
             ref={closeBtnRef}
             type="button"
             onClick={onClose}
-            aria-label="Cerrar diálogo de conversión"
+            aria-label={__('Close conversion dialog')}
             className="size-8 rounded-lg flex items-center justify-center text-ink-soft hover:text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             <CloseIcon className="size-4" />
@@ -281,14 +284,14 @@ function ConversionDialogInner({
         <div className="flex-1 overflow-y-auto velox-scroll px-5 py-3.5 space-y-4">
           {needsFfmpegChoice && (
             <section
-              aria-label="FFmpeg requerido"
+              aria-label={__('FFmpeg required')}
               className="rounded-xl border border-amber-400/35 bg-amber-400/[0.07] px-3.5 py-3 space-y-2.5"
             >
               <p className="text-caption font-semibold text-amber-200 leading-snug">
-                FFmpeg no está instalado en este sistema
+                {__('FFmpeg is not installed on this system')}
               </p>
               <p className="text-micro text-ink-soft leading-relaxed">
-                Velox Player no incluye FFmpeg dentro del ejecutable. Elige qué versión deseas descargar antes de convertir o pulsa Cancelar para no hacer nada.
+                {__('Velox Player does not bundle FFmpeg inside the executable. Choose which build to download before converting, or press Cancel to do nothing.')}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
@@ -301,9 +304,9 @@ function ConversionDialogInner({
                       : 'bg-canvas/60 text-ink-soft hover:text-white border border-border-subtle'
                   }`}
                 >
-                  <span className="block text-caption font-semibold">Precompilado mínimo</span>
+                  <span className="block text-caption font-semibold">{__('Minimal prebuilt')}</span>
                   <span className="block text-tiny text-ink-subtle leading-tight">
-                    Solo lo necesario (MP3, WAV, MP4) · Recomendado
+                    {__("Only what's needed (MP3, WAV, MP4) · Recommended")}
                   </span>
                 </button>
                 <button
@@ -316,9 +319,9 @@ function ConversionDialogInner({
                       : 'bg-canvas/60 text-ink-soft hover:text-white border border-border-subtle'
                   }`}
                 >
-                  <span className="block text-caption font-semibold">FFmpeg completo</span>
+                  <span className="block text-caption font-semibold">{__('Full FFmpeg')}</span>
                   <span className="block text-tiny text-ink-subtle leading-tight">
-                    Todos los códecs y filtros (BtbN GPL)
+                    {__('All codecs and filters (BtbN GPL)')}
                   </span>
                 </button>
               </div>
@@ -326,10 +329,10 @@ function ConversionDialogInner({
           )}
 
           {/* Source files queue */}
-          <section aria-label="Archivos de entrada" className="space-y-2">
+          <section aria-label={__('Input files')} className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-caption font-semibold text-ink-primary">
-                Archivos de entrada
+                {__('Input files')}
                 {enrichedSources.length > 0 && (
                   <span className="ml-1.5 font-mono text-micro font-normal text-ink-soft tabular-nums">
                     ({enrichedSources.length})
@@ -343,7 +346,7 @@ function ConversionDialogInner({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-micro font-medium text-ink-primary hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 >
                   <FolderOpenIcon className="size-3.5" />
-                  <span>Agregar otro…</span>
+                  <span>{__('Add another…')}</span>
                 </button>
               )}
             </div>
@@ -351,10 +354,10 @@ function ConversionDialogInner({
             {enrichedSources.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border-strong bg-canvas/40 px-4 py-4 text-center">
                 <p className="text-caption text-ink-primary font-medium">
-                  Arrastra archivos aquí o selecciona desde tu equipo
+                  {__('Drag files here or select from your device')}
                 </p>
                 <p className="mt-1 text-micro text-ink-subtle leading-snug">
-                  Admite audio y video en cualquier formato compatible con FFmpeg (.ogg, .mkv, .flac, .webm, .avi, .mov, .wmv…)
+                  {__('Supports audio and video in any FFmpeg-compatible format (.ogg, .mkv, .flac, .webm, .avi, .mov, .wmv…)')}
                 </p>
                 <button
                   type="button"
@@ -362,7 +365,7 @@ function ConversionDialogInner({
                   className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-zinc-950 text-caption font-semibold hover:bg-sky-300 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 >
                   <FolderOpenIcon className="size-4" />
-                  <span>Seleccionar archivo</span>
+                  <span>{__('Select file')}</span>
                 </button>
               </div>
             ) : (
@@ -375,16 +378,16 @@ function ConversionDialogInner({
           </section>
 
           {/* Target Format Segmented Control */}
-          <section aria-label="Formato de salida" className="space-y-2">
-            <h3 className="text-caption font-semibold text-ink-primary">Formato de salida</h3>
+          <section aria-label={__('Output format')} className="space-y-2">
+            <h3 className="text-caption font-semibold text-ink-primary">{__('Output format')}</h3>
             <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-canvas/70 border border-border-subtle">
               {CONVERSION_FORMATS.map((fmt) => {
                 const active = format === fmt.id;
                 const desc =
                   fmt.id === 'mp3'
-                    ? 'ID3 y carátula'
+                    ? __('ID3 & cover art')
                     : fmt.id === 'wav'
-                      ? 'Sin pérdida'
+                      ? __('Lossless')
                       : 'H.264 / AAC';
                 return (
                   <button
@@ -407,13 +410,13 @@ function ConversionDialogInner({
           </section>
 
           {/* Format-Specific Advanced Settings */}
-          <section aria-label="Ajustes de salida" className="space-y-3">
-            <h3 className="text-caption font-semibold text-ink-primary">Opciones avanzadas</h3>
+          <section aria-label={__('Output settings')} className="space-y-3">
+            <h3 className="text-caption font-semibold text-ink-primary">{__('Advanced options')}</h3>
 
             {format === 'mp3' && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-caption text-ink-soft">Modo de bitrate</label>
+                  <label className="text-caption text-ink-soft">{__('Bitrate mode')}</label>
                   <div className="inline-flex p-1 rounded-lg bg-canvas/70 border border-border-subtle gap-1">
                     {MP3_MODE_OPTIONS.map((mode) => (
                       <button
@@ -427,7 +430,7 @@ function ConversionDialogInner({
                             : 'text-ink-soft hover:text-white'
                         }`}
                       >
-                        {mode === 'cbr' ? 'CBR (fijo)' : 'VBR (variable)'}
+                        {mode === 'cbr' ? __('CBR (fixed)') : __('VBR (variable)')}
                       </button>
                     ))}
                   </div>
@@ -437,7 +440,7 @@ function ConversionDialogInner({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-3">
                       <label htmlFor="mp3-bitrate" className="text-caption text-ink-soft">
-                        Bitrate de audio (kbps)
+                        {__('Audio bitrate (kbps)')}
                       </label>
                       <input
                         id="mp3-bitrate"
@@ -472,7 +475,7 @@ function ConversionDialogInner({
                 ) : (
                   <div className="flex items-center justify-between gap-3">
                     <label htmlFor="mp3-vbr" className="text-caption text-ink-soft">
-                      Calidad VBR
+                      {__('VBR quality')}
                     </label>
                     <select
                       id="mp3-vbr"
@@ -507,9 +510,9 @@ function ConversionDialogInner({
                     className="mt-0.5 size-4 rounded accent-sky-400"
                   />
                   <span className="text-caption text-ink-primary leading-snug">
-                    Copiar metadatos y carátula (ID3v2.3)
+                    {__('Copy metadata and cover art (ID3v2.3)')}
                     <span className="block text-tiny text-ink-subtle">
-                      Conserva artista, álbum, título, año y portada cuando el archivo de origen es audio.
+                      {__('Keeps artist, album, title, year, and cover art when the source is audio.')}
                     </span>
                   </span>
                 </label>
@@ -520,7 +523,7 @@ function ConversionDialogInner({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <label htmlFor="wav-codec" className="text-caption text-ink-soft">
-                    Profundidad de bits
+                    {__('Bit depth')}
                   </label>
                   <select
                     id="wav-codec"
@@ -530,9 +533,9 @@ function ConversionDialogInner({
                     }
                     className="rounded-lg bg-canvas border border-border-strong px-3 py-1.5 text-caption text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                   >
-                    <option value="pcm_s16le">16-bit PCM (estándar CD)</option>
-                    <option value="pcm_s24le">24-bit PCM (alta fidelidad)</option>
-                    <option value="pcm_f32le">32-bit float (edición)</option>
+                    <option value="pcm_s16le">{__('16-bit PCM (CD standard)')}</option>
+                    <option value="pcm_s24le">{__('24-bit PCM (high fidelity)')}</option>
+                    <option value="pcm_f32le">{__('32-bit float (editing)')}</option>
                   </select>
                 </div>
 
@@ -552,14 +555,15 @@ function ConversionDialogInner({
                     className="mt-0.5 size-4 rounded accent-sky-400"
                   />
                   <span className="text-caption text-ink-primary leading-snug">
-                    Copiar metadatos de texto (RIFF INFO)
+                    {__('Copy text metadata (RIFF INFO)')}
                   </span>
                 </label>
 
                 <div className="rounded-xl border border-amber-400/28 bg-amber-400/[0.06] px-3.5 py-2.5 space-y-2">
                   <p className="text-micro text-amber-200 leading-relaxed">
-                    El formato WAV estándar en FFmpeg no permite incrustar carátulas dentro del archivo
-                    {hasAnyCoverArt ? ' (se detectó carátula en tu selección).' : '.'}
+                    {hasAnyCoverArt
+                      ? __('Standard WAV in FFmpeg cannot embed cover art inside the file (cover art detected in your selection).')
+                      : __('Standard WAV in FFmpeg cannot embed cover art inside the file.')}
                   </p>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -571,7 +575,7 @@ function ConversionDialogInner({
                       className="size-4 rounded accent-amber-400"
                     />
                     <span className="text-micro text-ink-primary">
-                      Guardar carátula como archivo aparte (.jpg / .png)
+                      {__('Save cover art as a separate file (.jpg / .png)')}
                     </span>
                   </label>
                 </div>
@@ -583,7 +587,7 @@ function ConversionDialogInner({
                 {hasAnyVideo ? (
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="text-caption text-ink-soft">Modo de video</label>
+                      <label className="text-caption text-ink-soft">{__('Video mode')}</label>
                       <div className="inline-flex p-1 rounded-lg bg-canvas/70 border border-border-subtle gap-1">
                         {MP4_VIDEO_MODE_OPTIONS.map((mode) => (
                           <button
@@ -597,7 +601,7 @@ function ConversionDialogInner({
                                 : 'text-ink-soft hover:text-white'
                             }`}
                           >
-                            {mode.label}
+                            {__(mode.label)}
                           </button>
                         ))}
                       </div>
@@ -607,7 +611,7 @@ function ConversionDialogInner({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-caption">
                           <label htmlFor="mp4-crf" className="text-ink-soft">
-                            Factor CRF (menor = mejor calidad)
+                            {__('CRF factor (lower = better quality)')}
                           </label>
                           <span className="font-mono text-ink-primary tabular-nums">
                             {options.mp4Crf}
@@ -624,9 +628,9 @@ function ConversionDialogInner({
                           className="w-full accent-sky-400"
                         />
                         <div className="flex justify-between text-tiny text-ink-subtle">
-                          <span>Alta calidad (18)</span>
-                          <span>Equilibrado (23)</span>
-                          <span>Tamaño mínimo (30)</span>
+                          <span>{__('High quality (18)')}</span>
+                          <span>{__('Balanced (23)')}</span>
+                          <span>{__('Smallest size (30)')}</span>
                         </div>
                       </div>
                     )}
@@ -635,7 +639,7 @@ function ConversionDialogInner({
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-3">
                           <label htmlFor="mp4-bitrate" className="text-caption text-ink-soft">
-                            Bitrate de video (kbps)
+                            {__('Video bitrate (kbps)')}
                           </label>
                           <input
                             id="mp4-bitrate"
@@ -674,7 +678,7 @@ function ConversionDialogInner({
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div className="space-y-1">
                             <label htmlFor="mp4-res" className="block text-micro text-ink-soft">
-                              Resolución
+                              {__('Resolution')}
                             </label>
                             <select
                               id="mp4-res"
@@ -689,7 +693,7 @@ function ConversionDialogInner({
                             >
                               {MP4_RESOLUTION_PRESETS.map((res) => (
                                 <option key={res.id} value={res.id}>
-                                  {res.label}
+                                  {__(res.label)}
                                 </option>
                               ))}
                             </select>
@@ -697,7 +701,7 @@ function ConversionDialogInner({
 
                           <div className="space-y-1">
                             <label htmlFor="mp4-fps" className="block text-micro text-ink-soft">
-                              Fotogramas (FPS)
+                              {__('Frame rate (FPS)')}
                             </label>
                             <select
                               id="mp4-fps"
@@ -711,7 +715,7 @@ function ConversionDialogInner({
                               }}
                               className="w-full rounded-lg bg-canvas border border-border-strong px-2.5 py-1.5 text-caption text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                             >
-                              <option value="original">Original</option>
+                              <option value="original">{__('Original')}</option>
                               <option value="24">24 fps</option>
                               <option value="30">30 fps</option>
                               <option value="60">60 fps</option>
@@ -720,7 +724,7 @@ function ConversionDialogInner({
 
                           <div className="space-y-1">
                             <label htmlFor="mp4-preset" className="block text-micro text-ink-soft">
-                              Velocidad / compresión
+                              {__('Speed / compression')}
                             </label>
                             <select
                               id="mp4-preset"
@@ -733,11 +737,11 @@ function ConversionDialogInner({
                               }
                               className="w-full rounded-lg bg-canvas border border-border-strong px-2.5 py-1.5 text-caption text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                             >
-                              <option value="ultrafast">Ultrarrápido</option>
-                              <option value="veryfast">Muy rápido</option>
-                              <option value="fast">Rápido</option>
-                              <option value="medium">Equilibrado</option>
-                              <option value="slow">Alta compresión</option>
+                              <option value="ultrafast">{__('Ultrafast')}</option>
+                              <option value="veryfast">{__('Very fast')}</option>
+                              <option value="fast">{__('Fast')}</option>
+                              <option value="medium">{__('Balanced')}</option>
+                              <option value="slow">{__('High compression')}</option>
                             </select>
                           </div>
                         </div>
@@ -746,7 +750,7 @@ function ConversionDialogInner({
                           <div className="grid grid-cols-2 gap-3">
                             <div className="space-y-1">
                               <label htmlFor="mp4-width" className="block text-micro text-ink-soft">
-                                Ancho máx. (px par)
+                                {__('Max width (even px)')}
                               </label>
                               <input
                                 id="mp4-width"
@@ -763,7 +767,7 @@ function ConversionDialogInner({
                             </div>
                             <div className="space-y-1">
                               <label htmlFor="mp4-height" className="block text-micro text-ink-soft">
-                                Alto máx. (px par)
+                                {__('Max height (even px)')}
                               </label>
                               <input
                                 id="mp4-height"
@@ -785,8 +789,9 @@ function ConversionDialogInner({
                   </>
                 ) : (
                   <p className="text-micro text-ink-soft leading-relaxed">
-                    El archivo de origen es solo audio: se empaquetará en MP4 con pista AAC
-                    {options.preserveMetadata ? ' y se conservará la carátula embebida si existe.' : '.'}
+                    {options.preserveMetadata
+                      ? __('Source is audio-only: it will be muxed into MP4 with an AAC track and embedded cover art will be preserved if present.')
+                      : __('Source is audio-only: it will be muxed into MP4 with an AAC track.')}
                   </p>
                 )}
 
@@ -794,7 +799,7 @@ function ConversionDialogInner({
                   <>
                     <div className="flex items-center justify-between gap-3">
                       <label htmlFor="mp4-audio-bitrate" className="text-caption text-ink-soft">
-                        Audio AAC (kbps)
+                        {__('AAC audio (kbps)')}
                       </label>
                       <select
                         id="mp4-audio-bitrate"
@@ -830,7 +835,7 @@ function ConversionDialogInner({
                     className="mt-0.5 size-4 rounded accent-sky-400"
                   />
                   <span className="text-caption text-ink-primary leading-snug">
-                    Copiar metadatos{!hasAnyVideo ? ' y carátula' : ''}
+                    {!hasAnyVideo ? __('Copy metadata and cover art') : __('Copy metadata')}
                   </span>
                 </label>
               </div>
@@ -847,8 +852,13 @@ function ConversionDialogInner({
               </p>
             ) : (
               <p className="text-tiny text-ink-subtle truncate">
-                Salida: <span className="font-mono text-ink-soft">.{format}</span>
-                {enrichedSources.length > 0 && ` · ${enrichedSources.length} archivo${enrichedSources.length === 1 ? '' : 's'}`}
+                {__('Output:')} <span className="font-mono text-ink-soft">.{format}</span>
+                {enrichedSources.length > 0 &&
+                  ` · ${
+                    enrichedSources.length === 1
+                      ? __(':count file', { count: enrichedSources.length })
+                      : __(':count files', { count: enrichedSources.length })
+                  }`}
               </p>
             )}
           </div>
@@ -858,7 +868,7 @@ function ConversionDialogInner({
               onClick={onClose}
               className="px-4 py-2 rounded-lg text-caption font-medium text-ink-btn hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
-              Cancelar
+              {__('Cancel')}
             </button>
             <button
               type="button"
@@ -872,11 +882,11 @@ function ConversionDialogInner({
             >
               {needsFfmpegChoice
                 ? downloadVariant === 'full'
-                  ? 'Descargar completo y convertir'
-                  : 'Descargar mínimo y convertir'
+                  ? __('Download full & convert')
+                  : __('Download minimal & convert')
                 : enrichedSources.length > 1
-                  ? `Convertir (${enrichedSources.length})`
-                  : `Convertir a ${format.toUpperCase()}`}
+                  ? __('Convert (:count)', { count: enrichedSources.length })
+                  : __('Convert to :format', { format: format.toUpperCase() })}
             </button>
           </div>
         </footer>
@@ -921,14 +931,14 @@ const ConversionSourceList = pure(function ConversionSourceList({
                   {src.title}
                 </p>
                 <p className="font-mono text-tiny text-ink-subtle truncate tabular-nums">
-                  {summary || (probes[src.id] === null ? 'Listo para convertir' : 'Analizando pistas…')}
+                  {summary || (probes[src.id] === null ? __('Ready to convert') : __('Analyzing tracks…'))}
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => onRemoveSource(src.id)}
-              aria-label={`Quitar ${src.title}`}
+              aria-label={__('Remove :title', { title: src.title })}
               className="size-7 rounded-lg flex items-center justify-center text-ink-subtle hover:text-rose-300 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
             >
               <TrashIcon className="size-3.5" />
@@ -959,7 +969,7 @@ const CommonAudioControls = pure(function CommonAudioControls({
     <div className="grid grid-cols-2 gap-3">
       <div className="space-y-1">
         <label htmlFor="conv-samplerate" className="block text-micro text-ink-soft">
-          Frecuencia de muestreo
+          {__('Sample rate')}
         </label>
         <select
           id="conv-samplerate"
@@ -970,7 +980,7 @@ const CommonAudioControls = pure(function CommonAudioControls({
           }}
           className="w-full rounded-lg bg-canvas border border-border-strong px-2.5 py-1.5 text-caption text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
         >
-          <option value="original">Original</option>
+          <option value="original">{__('Original')}</option>
           <option value="44100">44.1 kHz</option>
           <option value="48000">48 kHz</option>
           {include96k && <option value="96000">96 kHz</option>}
@@ -979,7 +989,7 @@ const CommonAudioControls = pure(function CommonAudioControls({
 
       <div className="space-y-1">
         <label htmlFor="conv-channels" className="block text-micro text-ink-soft">
-          Canales
+          {__('Channels')}
         </label>
         <select
           id="conv-channels"
@@ -990,9 +1000,9 @@ const CommonAudioControls = pure(function CommonAudioControls({
           }}
           className="w-full rounded-lg bg-canvas border border-border-strong px-2.5 py-1.5 text-caption text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
         >
-          <option value="original">Original</option>
-          <option value="2">Estéreo (2 ch)</option>
-          <option value="1">Mono (1 ch)</option>
+          <option value="original">{__('Original')}</option>
+          <option value="2">{__('Stereo (2 ch)')}</option>
+          <option value="1">{__('Mono (1 ch)')}</option>
         </select>
       </div>
     </div>

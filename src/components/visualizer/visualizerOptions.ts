@@ -3,17 +3,17 @@ export type PaletteId = 'cobalt' | 'amber' | 'spectral' | 'emerald' | 'crimson' 
 export type SensitivityId = 'normal' | 'high' | 'extreme';
 
 export const VISUALIZER_MODES: ReadonlyArray<{ id: VisualizerMode; label: string }> = [
-  { id: 'orbital', label: 'Esfera Armónica' },
-  { id: 'spectrum', label: 'Catedral Espectral' },
-  { id: 'vortex', label: 'Vórtice Fractal' },
-  { id: 'crystal', label: 'Cristal Cinético' },
-  { id: 'wave', label: 'Horizonte de Ondas' },
+  { id: 'orbital', label: 'Harmonic Sphere' },
+  { id: 'spectrum', label: 'Spectral Cathedral' },
+  { id: 'vortex', label: 'Fractal Vortex' },
+  { id: 'crystal', label: 'Kinetic Crystal' },
+  { id: 'wave', label: 'Wave Horizon' },
 ];
 
 export const SENSITIVITY_OPTIONS: ReadonlyArray<{ id: SensitivityId; label: string; gain: number }> = [
   { id: 'normal', label: 'Normal (1.0×)', gain: 1.0 },
-  { id: 'high', label: 'Alta (1.7×)', gain: 1.7 },
-  { id: 'extreme', label: 'Extrema (2.5×)', gain: 2.5 },
+  { id: 'high', label: 'High (1.7×)', gain: 1.7 },
+  { id: 'extreme', label: 'Extreme (2.5×)', gain: 2.5 },
 ];
 
 export interface PaletteMeta {
@@ -28,7 +28,7 @@ export interface PaletteMeta {
 export const VISUALIZER_PALETTE_META: Record<PaletteId, PaletteMeta> = {
   cobalt: {
     id: 'cobalt',
-    label: 'Cobalto',
+    label: 'Cobalt',
     primaryHex: '#38bdf8',
     secondaryHex: '#4f46e5',
     accentHex: '#7dd3fc',
@@ -36,7 +36,7 @@ export const VISUALIZER_PALETTE_META: Record<PaletteId, PaletteMeta> = {
   },
   amber: {
     id: 'amber',
-    label: 'Ámbar',
+    label: 'Amber',
     primaryHex: '#f59e0b',
     secondaryHex: '#dc2626',
     accentHex: '#fcd34d',
@@ -44,7 +44,7 @@ export const VISUALIZER_PALETTE_META: Record<PaletteId, PaletteMeta> = {
   },
   spectral: {
     id: 'spectral',
-    label: 'Espectral',
+    label: 'Spectral',
     primaryHex: '#22d3ee',
     secondaryHex: '#a855f7',
     accentHex: '#f43f5e',
@@ -52,7 +52,7 @@ export const VISUALIZER_PALETTE_META: Record<PaletteId, PaletteMeta> = {
   },
   emerald: {
     id: 'emerald',
-    label: 'Esmeralda',
+    label: 'Emerald',
     primaryHex: '#10b981',
     secondaryHex: '#0284c7',
     accentHex: '#6ee7b7',
@@ -60,7 +60,7 @@ export const VISUALIZER_PALETTE_META: Record<PaletteId, PaletteMeta> = {
   },
   crimson: {
     id: 'crimson',
-    label: 'Rubí',
+    label: 'Crimson',
     primaryHex: '#f43f5e',
     secondaryHex: '#ea580c',
     accentHex: '#fda4af',
@@ -68,7 +68,7 @@ export const VISUALIZER_PALETTE_META: Record<PaletteId, PaletteMeta> = {
   },
   platinum: {
     id: 'platinum',
-    label: 'Platino',
+    label: 'Platinum',
     primaryHex: '#cbd5e1',
     secondaryHex: '#475569',
     accentHex: '#f1f5f9',

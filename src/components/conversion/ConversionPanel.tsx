@@ -1,5 +1,7 @@
 import { formatBytes } from '../../converter';
 import type { ConversionProgressState } from '../../ffmpegRunner';
+import { __ } from '../../localization';
+import { useLocale } from '../../modules/useLocale';
 import { CheckIcon, CloseIcon, ConvertIcon } from '../Icons';
 import { pure } from '../pure';
 
@@ -14,6 +16,7 @@ function ConversionPanelInner({
   onCancel,
   onDismiss,
 }: ConversionPanelProps) {
+  useLocale();
   const isRunning =
     state.status === 'resolving' ||
     state.status === 'downloading' ||
@@ -25,21 +28,25 @@ function ConversionPanelInner({
   const statusText = (() => {
     switch (state.status) {
       case 'resolving':
-        return state.message || 'Buscando FFmpeg…';
+        return state.message || __('Looking for FFmpeg…');
       case 'downloading':
-        return state.message || 'Descargando FFmpeg mínimo…';
+        return state.message || __('Downloading minimal FFmpeg…');
       case 'loading':
-        return state.message || 'Cargando motor FFmpeg…';
+        return state.message || __('Loading FFmpeg engine…');
       case 'converting':
         return state.totalJobs > 1
-          ? `Convirtiendo ${currentNum}/${state.totalJobs} a ${state.targetFormat.toUpperCase()}`
-          : `Convirtiendo a ${state.targetFormat.toUpperCase()}`;
+          ? __('Converting :current/:total to :format', {
+              current: currentNum,
+              total: state.totalJobs,
+              format: state.targetFormat.toUpperCase(),
+            })
+          : __('Converting to :format', { format: state.targetFormat.toUpperCase() });
       case 'done':
-        return state.message || 'Conversión completada';
+        return state.message || __('Conversion complete');
       case 'cancelled':
-        return state.message || 'Conversión cancelada';
+        return state.message || __('Conversion cancelled');
       case 'error':
-        return state.message || 'Error en la conversión';
+        return state.message || __('Conversion error');
     }
   })();
 
@@ -55,9 +62,9 @@ function ConversionPanelInner({
 
   const engineSuffix = (() => {
     if (!state.engineUsed) return null;
-    if (state.engineUsed === 'system') return 'Sistema';
-    if (state.engineUsed === 'cached') return 'Mínimo local';
-    if (state.engineUsed === 'wasm') return 'Web';
+    if (state.engineUsed === 'system') return __('System');
+    if (state.engineUsed === 'cached') return __('Local minimal');
+    if (state.engineUsed === 'wasm') return __('Web');
     return null;
   })();
 
@@ -68,7 +75,7 @@ function ConversionPanelInner({
 
   return (
     <section
-      aria-label="Progreso de conversión FFmpeg"
+      aria-label={__('FFmpeg conversion progress')}
       aria-live="polite"
       onContextMenu={(e) => e.stopPropagation()}
       className="fixed top-4 right-4 z-40 w-84 max-w-[calc(100vw-32px)] rounded-2xl bg-surface/96 border border-border-strong shadow-2xl p-4 text-ink-primary"
@@ -104,12 +111,14 @@ function ConversionPanelInner({
       )}
 
       {engineSuffix && (
-        <p className="mt-2 text-tiny text-ink-subtle">Motor: {engineSuffix}</p>
+        <p className="mt-2 text-tiny text-ink-subtle">
+          {__('Engine: :engine', { engine: engineSuffix })}
+        </p>
       )}
 
       {state.outputDir && state.status === 'done' && (
         <p className="mt-1 text-tiny text-ink-subtle truncate">
-          Carpeta: {state.outputDir}
+          {__('Folder: :dir', { dir: state.outputDir })}
         </p>
       )}
 
@@ -133,7 +142,7 @@ function ConversionPanelInner({
             onClick={onCancel}
             className="px-3.5 py-1.5 rounded-lg text-caption font-medium text-ink-btn hover:bg-white/10 hover:text-white transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
-            Cancelar
+            {__('Cancel')}
           </button>
         ) : (
           <button
@@ -141,7 +150,7 @@ function ConversionPanelInner({
             onClick={onDismiss}
             className="px-3.5 py-1.5 rounded-lg text-caption font-semibold bg-white/10 text-ink-primary hover:bg-white/16 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
-            Cerrar
+            {__('Close')}
           </button>
         )}
       </div>
