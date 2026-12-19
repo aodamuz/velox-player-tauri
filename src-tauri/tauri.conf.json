@@ -38,24 +38,54 @@
       },
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": [
+          "**"
+        ]
       }
     }
   },
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "fileAssociations": [
       {
-        "ext": ["mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "ogv", "3gp", "mpeg", "mpg", "ts", "flv"],
+        "ext": [
+          "mp4",
+          "m4v",
+          "mkv",
+          "webm",
+          "mov",
+          "avi",
+          "wmv",
+          "ogv",
+          "3gp",
+          "mpeg",
+          "mpg",
+          "ts",
+          "flv"
+        ],
         "name": "Velox Video",
         "description": "Archivo de video compatible con Velox Player",
         "role": "Viewer",
         "mimeType": "video/*"
       },
       {
-        "ext": ["mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "alac", "weba"],
+        "ext": [
+          "mp3",
+          "flac",
+          "wav",
+          "aac",
+          "m4a",
+          "ogg",
+          "opus",
+          "wma",
+          "alac",
+          "weba"
+        ],
         "name": "Velox Audio",
         "description": "Archivo de audio compatible con Velox Player",
         "role": "Viewer",
@@ -88,9 +118,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGNDIyMEY2MTVDQzI2MzEKUldReEpzd1Y5aUJDM3lPMnY3OG5aY2tLL2pkVk9vSTZWOFMxOXE0Y1k5QlFMN0dTc3g2SWs3UGQK",
       "endpoints": [
-        "https://github.com/aodamuz/velox/releases/latest/download/latest.json"
+        "https://github.com/aodamuz/velox-player-tauri/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"
