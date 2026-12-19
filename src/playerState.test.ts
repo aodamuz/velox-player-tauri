@@ -16,6 +16,7 @@ import {
   mergePlaylistItems,
   pickRandomOtherIndex,
   removePlaylistItemAt,
+  removeResumePositionsForIds,
   resolveHistoryEntryPath,
   resolveNextAction,
   resolveNextIndexOnTrackEnd,
@@ -571,6 +572,113 @@ test('resumePositions persist on desktop and are cleared/skipped on web', () => 
       false,
     );
     assert.deepEqual(loadPersistedState(true).resumePositions, {});
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage: Storage }).localStorage = prevStorage;
+    }
+  }
+});
+
+test('removeResumePositionsForIds removes only matching entries and keeps reference when unchanged', () => {
+  const initial = { 'path::/a.mp4': 12, 'path::/b.mp4': 44, 'path::/c.mp4': 90 };
+  assert.equal(removeResumePositionsForIds(initial, []), initial);
+  assert.equal(removeResumePositionsForIds(initial, ['path::/missing.mp4']), initial);
+
+  const next = removeResumePositionsForIds(initial, ['path::/a.mp4', 'path::/c.mp4', 'path::/missing.mp4']);
+  assert.deepEqual(next, { 'path::/b.mp4': 44 });
+  assert.deepEqual(initial, { 'path::/a.mp4': 12, 'path::/b.mp4': 44, 'path::/c.mp4': 90 });
+});
+
+test('desktop loadPersistedState prunes legacy non-path and corrupt entries and rewrites localStorage', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (k: string) => store.get(k) ?? null,
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  try {
+    const validDesktopEntry = {
+      id: 'path::C:\\Videos\\valid.mp4',
+      title: 'valid.mp4',
+      subtitle: 'Videos',
+      lastPlayedSecs: 1700000000,
+      isAudio: false,
+    };
+    const legacyWebEntry = {
+      id: 'mojado.mp4::1024::1700000000',
+      title: 'mojado.mp4',
+      subtitle: 'Local file',
+      lastPlayedSecs: 1700000000,
+      isAudio: false,
+    };
+    const missingBoolEntry = {
+      id: 'path::C:\\Videos\\bad.mp4',
+      title: 'bad.mp4',
+      subtitle: 'Videos',
+      lastPlayedSecs: 1700000000,
+    };
+    const badTimestampEntry = {
+      id: 'path::C:\\Videos\\bad2.mp4',
+      title: 'bad2.mp4',
+      subtitle: 'Videos',
+      lastPlayedSecs: -10,
+      isAudio: false,
+    };
+    const emptyPathEntry = {
+      id: 'path::   ',
+      title: 'empty.mp4',
+      subtitle: 'Videos',
+      lastPlayedSecs: 100,
+      isAudio: false,
+    };
+
+    store.set(
+      'velox_player_state_v1',
+      JSON.stringify({
+        volume: 0.75,
+        muted: false,
+        compressorEnabled: false,
+        keepAwake: true,
+        locale: 'es',
+        audioDefaultVersion: 2,
+        history: [
+          legacyWebEntry,
+          validDesktopEntry,
+          missingBoolEntry,
+          badTimestampEntry,
+          emptyPathEntry,
+        ],
+        resumePositions: {
+          'path::C:\\Videos\\valid.mp4': 35,
+          'mojado.mp4::1024::1700000000': 19,
+        },
+      }),
+    );
+
+    const loaded = loadPersistedState(true, true);
+    assert.deepEqual(loaded.history, [validDesktopEntry]);
+    assert.deepEqual(loaded.resumePositions, { 'path::C:\\Videos\\valid.mp4': 35 });
+
+    // Confirm localStorage itself was rewritten cleanly so stale items do not return
+    const persisted = JSON.parse(store.get('velox_player_state_v1') ?? '{}') as {
+      history: unknown[];
+      resumePositions: Record<string, number>;
+    };
+    assert.deepEqual(persisted.history, [validDesktopEntry]);
+    assert.deepEqual(persisted.resumePositions, { 'path::C:\\Videos\\valid.mp4': 35 });
   } finally {
     if (prevStorage === undefined) {
       delete (globalThis as { localStorage?: Storage }).localStorage;

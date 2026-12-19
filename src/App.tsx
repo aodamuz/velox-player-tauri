@@ -39,6 +39,7 @@ import type {
 } from './components/visualizer/visualizerOptions';
 import { ContextZone, resolveContextTarget } from './converter';
 import {
+  checkMediaPathExists,
   listenNativeDrop,
   listenOpenFiles,
   listenResetPlayer,
@@ -64,6 +65,7 @@ import {
   isAbortError,
   mergePlaylistItems,
   removePlaylistItemAt,
+  removeResumePositionsForIds,
   resolveHistoryEntryPath,
   resolveNextAction,
   resolveNextIndexOnTrackEnd,
@@ -357,7 +359,10 @@ const handleStageMouseMove = (e: TargetedMouseEvent<HTMLDivElement>) => {
 
 export function App() {
   const isDesktopTauri = useMemo(() => isTauri(), []);
-  const initialPrefs = useMemo(() => loadPersistedState(isDesktopTauri), [isDesktopTauri]);
+  const initialPrefs = useMemo(
+    () => loadPersistedState(isDesktopTauri, isDesktopTauri),
+    [isDesktopTauri],
+  );
 
   const signalsInitializedRef = useRef(false);
   if (!signalsInitializedRef.current) {
@@ -381,6 +386,8 @@ export function App() {
   const lastOsdPctRef = useRef<number>(-1);
   const lastResumeSavedAtMsRef = useRef<number>(0);
   const resumedTrackIdRef = useRef<string | null>(null);
+  const persistTimerRef = useRef<number | null>(null);
+  const persistDirtyRef = useRef<boolean>(false);
 
   const { usingMouse, showHistoryButton } = useInputMode();
   useLayoutEffect(() => {
@@ -407,6 +414,32 @@ export function App() {
       resumePositionsSignal.value = next;
     }
   }, []);
+
+  const writePersistedSnapshotNow = useCallback(() => {
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    savePersistedState(
+      {
+        volume: volumeSignal.peek(),
+        muted: mutedSignal.peek(),
+        compressorEnabled: compressorEnabledSignal.peek(),
+        keepAwake: keepAwakeSignal.peek(),
+        locale: localePrefSignal.peek(),
+        history: historySignal.peek(),
+        resumePositions: resumePositionsSignal.peek(),
+      },
+      isDesktopTauri,
+    );
+    persistDirtyRef.current = false;
+  }, [isDesktopTauri]);
+
+  const flushPersistedState = useCallback(() => {
+    persistCurrentResumePosition(true);
+    if (!persistDirtyRef.current) return;
+    writePersistedSnapshotNow();
+  }, [persistCurrentResumePosition, writePersistedSnapshotNow]);
 
   const advancePlaylistIndex = useCallback(
     (idx: number, clearCompletedCurrent = false) => {
@@ -472,7 +505,7 @@ export function App() {
   // Independent Engine: Signed Automatic & Manual Updates (Tauri v2 Updater)
   // =========================================================================
   const { updaterSignal, checkForUpdates, installUpdate, dismissPanel: dismissUpdatePanel } =
-    useUpdater(showOsd);
+    useUpdater(showOsd, flushPersistedState);
 
   // =========================================================================
   // Independent Engine 2: Native 4K60 Desktop Video (libmpv gpu-next+d3d11va)
@@ -584,8 +617,6 @@ export function App() {
   // Debounce localStorage writes via signal effect (zero App re-render on pref/volume changes)
   useEffect(() => {
     let isFirst = true;
-    let dirty = false;
-    let timer: number | null = null;
 
     const readSnapshot = () => ({
       volume: volumeSignal.value,
@@ -597,22 +628,10 @@ export function App() {
       resumePositions: isDesktopTauri ? resumePositionsSignal.value : resumePositionsSignal.peek(),
     });
 
-    const flush = () => {
-      persistCurrentResumePosition(true);
-      if (!dirty) return;
-      savePersistedState(
-        {
-          volume: volumeSignal.peek(),
-          muted: mutedSignal.peek(),
-          compressorEnabled: compressorEnabledSignal.peek(),
-          keepAwake: keepAwakeSignal.peek(),
-          locale: localePrefSignal.peek(),
-          history: historySignal.peek(),
-          resumePositions: resumePositionsSignal.peek(),
-        },
-        isDesktopTauri,
-      );
-      dirty = false;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPersistedState();
+      }
     };
 
     const dispose = effect(() => {
@@ -621,27 +640,32 @@ export function App() {
         isFirst = false;
         return;
       }
-      dirty = true;
-      if (timer !== null) {
-        window.clearTimeout(timer);
+      persistDirtyRef.current = true;
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
       }
-      timer = window.setTimeout(() => {
-        timer = null;
+      persistTimerRef.current = window.setTimeout(() => {
+        persistTimerRef.current = null;
         savePersistedState(next, isDesktopTauri);
-        dirty = false;
+        persistDirtyRef.current = false;
       }, PERSIST_DEBOUNCE_MS);
     });
 
-    window.addEventListener('pagehide', flush);
+    window.addEventListener('pagehide', flushPersistedState);
+    window.addEventListener('beforeunload', flushPersistedState);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       dispose();
-      if (timer !== null) {
-        window.clearTimeout(timer);
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
       }
-      window.removeEventListener('pagehide', flush);
-      flush();
+      window.removeEventListener('pagehide', flushPersistedState);
+      window.removeEventListener('beforeunload', flushPersistedState);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      flushPersistedState();
     };
-  }, [isDesktopTauri, persistCurrentResumePosition]);
+  }, [flushPersistedState, isDesktopTauri]);
 
   // Throttled playback resume position tracking + automatic restore on track duration load
   useEffect(() => {
@@ -1052,8 +1076,16 @@ export function App() {
       if (isTauri()) {
         const nativePath = resolveHistoryEntryPath(entry.id);
         if (nativePath) {
-          loadPaths([nativePath]);
           drawerOpenSignal.value = false;
+          void checkMediaPathExists(nativePath).then((exists) => {
+            if (!exists) {
+              const title = __('File not found');
+              showOsd(title);
+              reportError(title, nativePath);
+              return;
+            }
+            loadPaths([nativePath]);
+          });
           return;
         }
       }
@@ -1069,6 +1101,11 @@ export function App() {
     const removeSet = new Set(idsToRemove);
     batch(() => {
       historySignal.value = historySignal.peek().filter((item) => !removeSet.has(item.id));
+      const prevResume = resumePositionsSignal.peek();
+      const nextResume = removeResumePositionsForIds(prevResume, idsToRemove);
+      if (nextResume !== prevResume) {
+        resumePositionsSignal.value = nextResume;
+      }
       const prevSelected = selectedHistoryIdsSignal.peek();
       let changed = false;
       const nextSelected = new Set(prevSelected);
@@ -1077,6 +1114,7 @@ export function App() {
       }
       if (changed) selectedHistoryIdsSignal.value = nextSelected;
     });
+    writePersistedSnapshotNow();
     const activePlaylistIds = new Set(playlistSignal.peek().map((item) => item.id));
     for (const id of idsToRemove) {
       const cached = sessionFilesRef.current.get(id);
@@ -1087,7 +1125,7 @@ export function App() {
         sessionFilesRef.current.delete(id);
       }
     }
-  }, []);
+  }, [writePersistedSnapshotNow]);
 
   const handleConfirmDelete = useCallback(() => {
     const pending = pendingDeleteSignal.peek();
@@ -1104,7 +1142,13 @@ export function App() {
           : __(':count items removed from history', { count }),
       );
     } else {
-      executeRemoveIds(historySignal.peek().map((item) => item.id));
+      const allIds = Array.from(
+        new Set([
+          ...historySignal.peek().map((item) => item.id),
+          ...Object.keys(resumePositionsSignal.peek()),
+        ]),
+      );
+      executeRemoveIds(allIds);
       showOsd(__('History cleared'));
     }
     pendingDeleteSignal.value = null;

@@ -14,6 +14,8 @@ const MPV_FORMAT_FLAG: c_int = 3;
 const MPV_FORMAT_INT64: c_int = 4;
 const MPV_FORMAT_DOUBLE: c_int = 5;
 const MPV_EVENT_NONE: c_int = 0;
+const MPV_EVENT_END_FILE: c_int = 7;
+const MPV_END_FILE_REASON_ERROR: c_int = 4;
 
 #[repr(C)]
 struct MpvEvent {
@@ -21,6 +23,12 @@ struct MpvEvent {
     error: c_int,
     reply_userdata: u64,
     data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvEventEndFile {
+    reason: c_int,
+    error: c_int,
 }
 
 type MpvCreateFn = unsafe extern "C" fn() -> *mut c_void;
@@ -312,6 +320,12 @@ impl DynMpv {
         let ev = unsafe { &*ev_ptr };
         if ev.event_id == MPV_EVENT_NONE {
             return None;
+        }
+        if ev.event_id == MPV_EVENT_END_FILE && !ev.data.is_null() {
+            let end_file = unsafe { &*(ev.data.cast::<MpvEventEndFile>()) };
+            if end_file.reason == MPV_END_FILE_REASON_ERROR && end_file.error < 0 {
+                return Some(Err(self.error_string(end_file.error)));
+            }
         }
         if ev.error < 0 {
             Some(Err(self.error_string(ev.error)))

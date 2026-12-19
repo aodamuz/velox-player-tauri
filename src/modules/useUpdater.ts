@@ -61,7 +61,7 @@ function createInitialSnapshot(lastCheckedAt: number | null): UpdaterSnapshot {
   };
 }
 
-export function useUpdater(onShowOsd?: (text: string) => void) {
+export function useUpdater(onShowOsd?: (text: string) => void, onBeforeRelaunch?: () => void) {
   const isDesktop = isTauri();
   const persistedRef = useRef<UpdaterPersistedState>(readPersistedState());
   const snapshotSignal = useSignal<UpdaterSnapshot>(
@@ -81,6 +81,8 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
   const configStatusRef = useRef<UpdaterConfigStatus | null>(null);
   const onShowOsdRef = useRef(onShowOsd);
   onShowOsdRef.current = onShowOsd;
+  const onBeforeRelaunchRef = useRef(onBeforeRelaunch);
+  onBeforeRelaunchRef.current = onBeforeRelaunch;
 
   const disposePendingUpdate = useCallback(async () => {
     const existing = pendingUpdateRef.current;
@@ -306,6 +308,7 @@ export function useUpdater(onShowOsd?: (text: string) => void) {
       );
 
       pendingUpdateRef.current = null;
+      onBeforeRelaunchRef.current?.();
       await relaunch();
     } catch (err) {
       await disposePendingUpdate();

@@ -534,3 +534,19 @@ export function clearResumePosition(
   delete next[id];
   return next;
 }
+
+export function removeResumePositionsForIds(
+  positions: Record<string, number>,
+  ids: readonly string[],
+): Record<string, number> {
+  if (ids.length === 0) return positions;
+  let changed = false;
+  const next = { ...positions };
+  for (const id of ids) {
+    if (id in next) {
+      delete next[id];
+      changed = true;
+    }
+  }
+  return changed ? next : positions;
+}

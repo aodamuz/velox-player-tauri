@@ -970,6 +970,10 @@ pub fn mpv_load(
     window: WebviewWindow,
     state: State<'_, MpvState>,
 ) -> Result<(), String> {
+    if !path.contains("://") && !std::path::Path::new(&path).is_file() {
+        return Err(format!("File not found: {path}"));
+    }
+
     state.ensure_controller(&app, &window)?;
 
     let guard = state.controller.lock().map_err(|e| e.to_string())?;

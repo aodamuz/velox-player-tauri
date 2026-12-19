@@ -49,6 +49,18 @@ fn take_pending_files(state: State<'_, PendingFiles>) -> Vec<String> {
     std::mem::take(&mut guard.files)
 }
 
+#[tauri::command]
+fn check_media_path_exists(path: String) -> bool {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.contains("://") {
+        return true;
+    }
+    std::path::Path::new(trimmed).is_file()
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdaterConfigStatus {
@@ -177,6 +189,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             take_pending_files,
+            check_media_path_exists,
             get_updater_config_status,
             // Video engine (native libmpv 4K60)
             mpv_is_available,

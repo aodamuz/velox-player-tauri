@@ -51,6 +51,15 @@ export async function takePendingFiles(
   }
 }
 
+export async function checkMediaPathExists(path: string): Promise<boolean> {
+  if (!isTauri()) return false;
+  try {
+    return await invoke<boolean>('check_media_path_exists', { path });
+  } catch {
+    return true;
+  }
+}
+
 export async function listenOpenFiles(cb: (paths: string[]) => void): Promise<UnlistenFn> {
   if (!isTauri()) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
