@@ -1,6 +1,6 @@
 [package]
 name = "velox-player"
-version = "1.8.0"
+version = "1.9.0"
 description = "Ultra-fast minimal audio & video player for Windows"
 authors = ["Velox Player"]
 license = "MIT"
