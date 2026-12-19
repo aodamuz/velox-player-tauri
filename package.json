@@ -2,7 +2,7 @@
   "name": "velox-player",
   "type": "module",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.6.1",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vite build",
