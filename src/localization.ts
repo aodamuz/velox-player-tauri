@@ -273,7 +273,7 @@ export async function loadLocale(locale: string): Promise<string> {
 }
 
 /**
- * Laravel-style translation helper.
+ * Translation helper.
  *
  * Looks up `key` in the active language JSON dictionary (auto-discovered from
  * `src/lang/*.json`). If the active language or the specific `key` does not
